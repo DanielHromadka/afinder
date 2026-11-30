@@ -19,6 +19,7 @@
     "test:automations": "npm run build && electron scripts/smoke-automations.cjs",
     "build:input": "node scripts/build-input.cjs",
     "dist": "npm run build && npm run build:input && electron-builder --mac",
+    "install:local": "bash scripts/install-local.sh",
     "dist:mas": "npm run build && electron-builder --mac mas --universal",
     "dist:win": "npm run build && npm run build:input && electron-builder --win",
     "dist:linux": "npm run build && npm run build:input && electron-builder --linux",

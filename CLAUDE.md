@@ -15,6 +15,7 @@ npx vitest run src/shared/matcher.test.ts      # single file
 npx vitest run -t "part of test name"          # single test
 npm run build               # bundles into out/ (main, preload, renderer)
 npm run dist                # macOS .dmg arm64 + x64 into dist/ (dist:win, dist:linux for the others)
+npm run install:local       # build for this Mac's arch, sign (Developer ID or --unsigned), never notarize, replace /Applications/aFinder.app
 ```
 
 Electron smoke tests run the built app (`out/`) in a real Electron with a temporary userData directory:
