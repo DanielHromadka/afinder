@@ -485,6 +485,7 @@ export function registerIpc(deps: {
   handle(IPC.automationRemove, (_e, id: unknown) => deps.automations.remove(id))
 
   handle(IPC.aiSuggestNames, (_e, items: unknown, hint: unknown, language: unknown) => ai.suggestNames(items, hint, language))
+  handle(IPC.aiExplainCode, (_e, request: unknown) => ai.explainCode(request))
   handle(IPC.localCopies, async (_e, paths: unknown) => {
     if (!Array.isArray(paths) || paths.length === 0 || paths.length > 100) throw new Error(t('error.invalidList'))
     return Promise.all(paths.map((p) => vfs.realPath(files.validatePath(p))))

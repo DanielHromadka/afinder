@@ -60,6 +60,7 @@ export interface IpcContract {
   [IPC.automationCancel]: AfinderApi['automations']['cancel']
   [IPC.automationRemove]: AfinderApi['automations']['remove']
   [IPC.aiSuggestNames]: AfinderApi['ai']['suggestNames']
+  [IPC.aiExplainCode]: AfinderApi['ai']['explainCode']
   [IPC.gitStatus]: AfinderApi['gitStatus']
   [IPC.gitFile]: AfinderApi['gitFile']
   [IPC.gitBlame]: AfinderApi['gitBlame']

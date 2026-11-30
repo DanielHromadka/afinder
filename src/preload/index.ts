@@ -122,7 +122,8 @@ const api: AfinderApi = {
     onChanged: (cb) => subscribe<void>(IPC.automationChanged, () => cb())
   },
   ai: {
-    suggestNames: (items, hint, language) => call(IPC.aiSuggestNames, items, hint, language)
+    suggestNames: (items, hint, language) => call(IPC.aiSuggestNames, items, hint, language),
+    explainCode: (request) => call(IPC.aiExplainCode, request)
   },
   gitStatus: (p) => call(IPC.gitStatus, p),
   gitFile: (p) => call(IPC.gitFile, p),

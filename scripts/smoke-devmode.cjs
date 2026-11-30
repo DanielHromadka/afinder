@@ -35,6 +35,12 @@ git('add', '-A')
 git('commit', '-q', '-m', 'Shop')
 fs.appendFileSync(path.join(project, 'src', 'lib', 'price.ts'), `\nexport const VAT = 0.21\n`)
 
+// A stand-in for Claude Code in print mode: keeps the prompt, answers with Markdown in Claude's JSON format.
+const promptFile = path.join(directory, 'explain-prompt.txt')
+const fakeClaude = path.join(directory, 'fake-claude.sh')
+fs.writeFileSync(fakeClaude, `#!/bin/sh\ncat > '${promptFile}'\nprintf '%s\\n' '{"type":"result","is_error":false,"result":"**What it is**\\nA method of \`Cart\` that sums the items.\\n\\n- adds VAT to each"}'\n`, { mode: 0o755 })
+process.env.AFINDER_CLAUDE_CMD = fakeClaude
+
 const userData = path.join(directory, 'userData')
 fs.mkdirSync(userData)
 fs.writeFileSync(
@@ -117,6 +123,24 @@ app.whenReady().then(async () => {
     assert.ok(colours >= 5)
     await sleep(300)
     await shot('3-source')
+
+    // Explain: a real click on `total` shows ✨ Explain; it sends the excerpt to the AI and shows the answer.
+    const word = await until(() => js(`(() => { const span = [...document.querySelectorAll('.dv-file .view-line span span')].find(s => s.textContent === 'total'); if (!span) return null; const r = span.getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) } })()`), '`total` not rendered')
+    win.focus()
+    win.webContents.sendInputEvent({ type: 'mouseDown', x: word.x, y: word.y, button: 'left', clickCount: 1 })
+    win.webContents.sendInputEvent({ type: 'mouseUp', x: word.x, y: word.y, button: 'left', clickCount: 1 })
+    await until(() => js(`!!document.querySelector('.dv-explain-chip')`), 'Explain button did not appear')
+    await js(`document.querySelector('.dv-explain-chip').click()`)
+    await until(() => js(`(document.querySelector('.dv-explain-body')?.textContent ?? '').includes('sums the items')`), 'Explanation did not show', 30000)
+    assert.equal(await js(`document.querySelector('.dv-explain-body h4').textContent`), 'What it is', 'Answer not rendered as Markdown')
+    assert.equal(await js(`document.querySelector('.dv-explain-body code').textContent`), 'Cart')
+    const sent = fs.readFileSync(promptFile, 'utf8')
+    assert.ok(sent.includes('`total` on line 5 of cart.ts'), 'Prompt does not name the symbol')
+    assert.ok(sent.includes('    5 >   total(): number {'), 'Prompt lacks the marked line')
+    await sleep(200)
+    await shot('3b-explain')
+    await js(`document.querySelector('.dv-explain-head .dv-icon-btn:last-child').click()`)
+    await until(() => js(`!document.querySelector('.dv-explain-popup')`), 'Explanation did not close')
 
     // Checks: the project's tests (one passes, one fails), then its type error and lint problem.
     await js(`[...document.querySelectorAll('.dv-center-head .dv-segment button')].find(b => b.textContent.includes('Checks')).click()`)

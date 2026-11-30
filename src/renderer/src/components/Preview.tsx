@@ -13,6 +13,7 @@ import { cssColorToHex, loadMonaco, luminance, type MonacoApi } from '../lib/mon
 import { AudioPlayer } from './AudioPlayer'
 import { onLookChange } from '@renderer/lib/look'
 import { devTokenRules, loadDevTokenRules, textMateLanguage } from '@renderer/lib/textmate'
+import { ExplainLayer } from './dev/ExplainLayer'
 import { Icon } from './Icon'
 import { hasMediaInfo, MediaInfo } from './MediaInfo'
 import { useBlame, useChangeBars, useDiffView, useGitBase } from './previewGit'
@@ -467,7 +468,7 @@ function TextView(props: {
       try {
         const [monaco, file] = await Promise.all([loadMonaco(), loadText(entry.path, ctrl.signal)])
         // Dev mode: VS Code's TextMate grammars and Dark+ colours (lib/textmate.ts) instead of Monarch.
-        const textMate = document.documentElement.hasAttribute('data-dev') ? (await Promise.all([textMateLanguage(monaco, entry.name), loadDevTokenRules()]))[0] : null
+        const textMate = document.documentElement.hasAttribute('data-dev') ? (await Promise.all([textMateLanguage(monaco, entry.path.split(/[\\/]/).pop() ?? ''), loadDevTokenRules()]))[0] : null
         if (disposed || !host.current) return
         loaded.current = { ...file, modified: latest.current.props.entry.modified }
         setTruncated(file.truncated)
@@ -482,7 +483,7 @@ function TextView(props: {
           minimap: { enabled: mode === 'overlay' },
           wordWrap: wrap ? 'on' : 'off',
           scrollBeyondLastLine: false,
-          renderLineHighlight: line ? 'line' : 'none',
+          renderLineHighlight: 'none',
           lineNumbersMinChars: 3,
           glyphMargin: false,
           stickyScroll: { enabled: false },
@@ -524,6 +525,7 @@ function TextView(props: {
   // The asked-for line: scrolled to the middle with the cursor on it (the line highlight marks it).
   useEffect(() => {
     if (!editor || !line) return
+    editor.updateOptions({ renderLineHighlight: 'line' })
     editor.setPosition({ lineNumber: line, column: 1 })
     editor.revealLineInCenter(line)
   }, [editor, line])
@@ -635,6 +637,8 @@ function TextView(props: {
       </div>
       {!ready && <Note text={t('preview.loading')} />}
       <div ref={host} className="preview-editor" hidden={showDiff && inRepo} />
+      {/* Dev mode: click a symbol, then ✨ Explain asks an AI what it is (components/dev/ExplainLayer.tsx). */}
+      {editor && !showDiff && document.documentElement.hasAttribute('data-dev') && <ExplainLayer editor={editor} fileName={entry.name} filePath={entry.path} />}
       {showDiff && inRepo && <div ref={diffHost} className="preview-editor" />}
       {truncated && <p className="preview-note">{t('preview.truncatedText', { size: formatSize(MAX_TEXT_BYTES) })}</p>}
     </div>

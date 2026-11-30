@@ -229,5 +229,6 @@ export const IPC = {
   remoteDesktopEvent: 'remoteDesktop:event',
   settingsChanged: 'settings:changed',
   aiSuggestNames: 'ai:suggestNames',
+  aiExplainCode: 'ai:explainCode',
   localCopies: 'fs:localCopies'
 } as const

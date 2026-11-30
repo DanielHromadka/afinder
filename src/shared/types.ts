@@ -10,6 +10,7 @@ import type { ComposeAction, ContainerAction, DockerContainer, DockerDiskUsage, 
 import type { DoomStatus } from './doom'
 import type { AssistantApplied, AssistantApply, AssistantPlan, AssistantRequest, AssistantStatus } from './fileAssistant'
 import type { CodeGraph } from './codeGraph'
+import type { ExplainRequest } from './codeExplain'
 import type { ChecksSupport, Problem, TestReport } from './devChecks'
 import type { CommitDetails, DiffSource, FileDiff, GitAction, GitBlame, GitFile, GitStatus, GraphCommit, RepoState } from './git'
 import type { FileKind, Listing, Place, ScreenshotMode, ScreenshotResult, SearchBatch, SearchRequest, SheetPreview, SizeUpdate, TailChunk, TailInfo } from './model/files'
@@ -151,6 +152,8 @@ export interface AfinderApi {
   ai: {
     /** New names for the items from Claude Code (print mode, no tools – it sees only the names). */
     suggestNames(items: { name: string; isDir: boolean }[], hint: string, language: string): Promise<string[]>
+    /** Dev mode: what a clicked symbol is and what it is for, in Markdown (Claude Code, no tools, sees only the excerpt). */
+    explainCode(request: ExplainRequest): Promise<string>
   }
   /** Another window changed the settings (theme, favorites, …); carries all of them. */
   onSettingsChanged(cb: (settings: Settings) => void): () => void

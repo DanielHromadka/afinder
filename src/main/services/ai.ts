@@ -4,6 +4,7 @@
 
 import { spawn } from 'node:child_process'
 import os from 'node:os'
+import { explainPrompt, sanitizeExplain } from '@shared/codeExplain'
 import { t } from '@shared/i18n'
 import { sessionEnv, shellArgs, userShell } from './terminals'
 
@@ -43,8 +44,8 @@ export function renamePrompt(items: NameItem[], hint: string, language: string):
     .join('\n')
 }
 
-/** The JSON array in Claude's answer, checked to have one string per item. */
-export function parseSuggestions(stdout: string, count: number): string[] {
+/** The text of Claude's answer in print mode (`--output-format json`). */
+export function answerText(stdout: string): string {
   // Shell start-up files may print before Claude's single JSON line: take the last line that parses.
   let result: { result?: unknown; is_error?: boolean } | null = null
   for (const line of stdout.split(/\r?\n/).reverse()) {
@@ -58,7 +59,12 @@ export function parseSuggestions(stdout: string, count: number): string[] {
   }
   if (!result || typeof result.result !== 'string') throw new Error(t('ai.error.noAnswer'))
   if (result.is_error) throw new Error(result.result)
-  const text = result.result
+  return result.result
+}
+
+/** The JSON array in Claude's answer, checked to have one string per item. */
+export function parseSuggestions(stdout: string, count: number): string[] {
+  const text = answerText(stdout)
   const start = text.indexOf('[')
   const end = text.lastIndexOf(']')
   if (start < 0 || end <= start) throw new Error(t('ai.error.badAnswer'))
@@ -73,11 +79,13 @@ export function parseSuggestions(stdout: string, count: number): string[] {
 }
 
 export function runClaude(input: string): Promise<string> {
+  // The smoke tests put a stand-in in place of Claude; the request still goes through stdin.
+  const command = process.env.AFINDER_CLAUDE_CMD || CLAUDE
   return new Promise((resolve, reject) => {
     const child =
       process.platform === 'win32'
-        ? spawn(CLAUDE, { shell: true, cwd: os.homedir(), env: sessionEnv(), windowsHide: true })
-        : spawn(userShell(), [...shellArgs(userShell()), '-c', CLAUDE], { cwd: os.homedir(), env: sessionEnv() })
+        ? spawn(command, { shell: true, cwd: os.homedir(), env: sessionEnv(), windowsHide: true })
+        : spawn(userShell(), [...shellArgs(userShell()), '-c', command], { cwd: os.homedir(), env: sessionEnv() })
     let out = ''
     let err = ''
     const timer = setTimeout(() => {
@@ -108,4 +116,9 @@ export async function suggestNames(itemsInput: unknown, hintInput: unknown, lang
   const hint = typeof hintInput === 'string' ? hintInput.replace(/\s+/g, ' ').trim().slice(0, 500) : ''
   const language = typeof languageInput === 'string' && /^[a-z]{2}$/.test(languageInput) ? languageInput : 'en'
   return parseSuggestions(await runClaude(renamePrompt(items, hint, language)), items.length)
+}
+
+/** Dev mode's "Explain": what the clicked symbol is and what it is for, from the excerpt the renderer sent. */
+export async function explainCode(input: unknown): Promise<string> {
+  return answerText(await runClaude(explainPrompt(sanitizeExplain(input)))).trim()
 }
