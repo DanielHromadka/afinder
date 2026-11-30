@@ -125,6 +125,7 @@ export const IPC = {
   gitDiff: 'git:diff',
   gitGraph: 'git:graph',
   gitCommit: 'git:commit',
+  codeGraph: 'dev:codeGraph',
   checkForUpdates: 'app:checkForUpdates',
   releaseNotes: 'app:releaseNotes',
   releaseNotesPending: 'app:releaseNotesPending',

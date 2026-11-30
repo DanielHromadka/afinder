@@ -87,7 +87,7 @@ app.whenReady().then(async () => {
 
     win.setSize(1280, 820)
     await sleep(200)
-    assert.equal(await js(`[...document.querySelectorAll('.ws-tab')].map(t => t.textContent).join()`), 'Files,Commander,Agent,Preview,Development')
+    assert.equal(await js(`[...document.querySelectorAll('.ws-tab')].map(t => t.textContent).join()`), 'Files,Commander,Agent,Preview,Dev mode')
     assert.equal(await editors(), 'tasks,files')
     await shot('1-files')
 
@@ -127,22 +127,34 @@ app.whenReady().then(async () => {
       if (name === 'Preview') await shot('4-preview')
     }
     assert.equal(await js('document.querySelectorAll(".panes > .pane").length'), 1, 'Agent workspace should show one pane')
-    assert.equal(await js(`[...document.querySelectorAll('.ws-tab')].map(t => t.textContent).join()`), 'Files,Commander,Agent,Preview,Development', 'Clicking workspace tabs reordered them')
+    assert.equal(await js(`[...document.querySelectorAll('.ws-tab')].map(t => t.textContent).join()`), 'Files,Commander,Agent,Preview,Dev mode', 'Clicking workspace tabs reordered them')
 
-    // Development mode: the toolbar button glides into the code editor layout and look, the shortcut goes back.
-    await js(`[...document.querySelectorAll('.toolbar .tool-btn')].find(b => b.textContent.includes('Develop')).click()`)
+    // Dev mode: the toolbar button replaces the whole window body with projects, agent tiles and the explorer;
+    // the toolbar, address bar and status bar go away and the running terminal moves into a tile, not restarted.
+    await js(`[...document.querySelectorAll('.toolbar .tool-btn')].find(b => b.textContent.includes('Dev mode')).click()`)
     await sleep(120)
     await shot('4b-dev-transition')
-    await until(async () => (await editors()) === 'folders,files,preview,console', 'Development mode did not lay out explorer, editor and agent')
-    assert.equal(await js(`document.documentElement.hasAttribute('data-dev')`), true, 'Development look missing')
-    assert.equal(await js(`getComputedStyle(document.querySelector('.toolbar')).backgroundColor`), 'rgb(20, 20, 20)', 'Development look not applied over the theme')
-    assert.equal(await js('window.smokeTerminal === document.querySelector(".xterm")'), true, 'Terminal remounted entering Development mode')
-    assert.equal(await js(`[...document.querySelectorAll('.toolbar .tool-btn.pressed')].some(b => b.textContent.includes('Develop'))`), true, 'Develop button not pressed')
+    await until(() => js('!!document.querySelector(".dev-workspace")'), 'Dev mode did not show its workspace')
+    assert.equal(await js(`document.documentElement.hasAttribute('data-dev')`), true, 'Dev look missing')
+    assert.equal(await js(`document.querySelector('.toolbar')?.offsetParent ?? null`), null, 'Toolbar still shown in Dev mode')
+    assert.equal(await js(`document.querySelector('.workspace-bar') === null`), true, 'Workspace bar still shown in Dev mode')
+    assert.equal(await js('window.smokeTerminal === document.querySelector(".xterm")'), true, 'Terminal remounted entering Dev mode')
+    // The terminal runs in the current folder: adding that folder as a project shows it as a tile.
+    await js(`document.querySelector('.dv-side-head .dv-icon-btn').click()`)
+    await until(() => js('!!document.querySelector(".context-menu")'), 'Add project menu missing')
+    await clickMenu('Add the current folder')
+    await until(() => js('document.querySelectorAll(".dv-project").length >= 1'), 'Project was not added')
+    await until(() => js('!!document.querySelector(".dv-tile .xterm")'), 'Terminal did not move into a tile')
+    assert.equal(await js('window.smokeTerminal === document.querySelector(".dv-tile .xterm")'), true, 'Terminal remounted moving into a tile')
+    assert.ok(await js('document.querySelectorAll(".dv-agent").length >= 1'), 'Session missing from the project sidebar')
+    await until(() => js('document.querySelectorAll(".dv-explorer .dv-tree-row").length > 0'), 'Explorer did not list the project')
     await sleep(600)
     await shot('4c-dev')
     await js(`window.dispatchEvent(new KeyboardEvent('keydown', {key: 'E', code: 'KeyE', ${process.platform === 'darwin' ? 'metaKey' : 'ctrlKey'}: true, shiftKey: true, bubbles: true}))`)
-    await until(async () => (await editors()) === 'folders,files,console', 'Development mode did not return to the Agent workspace')
-    assert.equal(await js(`document.documentElement.hasAttribute('data-dev')`), false, 'Development look stayed')
+    await until(async () => (await editors()) === 'folders,files,console', 'Dev mode did not return to the Agent workspace')
+    assert.equal(await js(`document.documentElement.hasAttribute('data-dev')`), false, 'Dev look stayed')
+    assert.equal(await js('window.smokeTerminal === document.querySelector(".console .xterm")'), true, 'Terminal did not return to the console')
+    await sleep(700) // the view transition back has to finish before the next drag hits the areas
 
     // Drag the folder tree to the right edge of the console: the areas rearrange.
     const header = await rect('.area-folders .area-header')

@@ -3,10 +3,11 @@ import { app, type Rectangle } from 'electron'
 import { ACTIVITY_RETENTION } from '@shared/activity'
 import { isLanguageSetting } from '@shared/i18n'
 import { sanitizeShortcuts } from '@shared/shortcuts'
+import { sanitizeDevTasks } from '@shared/devTasks'
 import { sanitizeStocks } from '@shared/stocks'
 import { defaultWorkspaces, sanitizeWorkspaces } from '@shared/workspace'
 import { readJsonFile, writeJsonFile } from './jsonStore'
-import { FILE_KINDS, GROUP_BY, ICON_SETS, MAX_FAVORITES, MAX_PANES, MAX_TABS, THEMES, type DiskGrant, type Favorite, type FileIconSetting, type GroupBy, type IconSetId, type Layout, type Settings, UI_SCALES, VIEW_MODES, type ViewMode } from '@shared/types'
+import { FILE_KINDS, GROUP_BY, ICON_SETS, MAX_DEV_PROJECTS, MAX_FAVORITES, MAX_PANES, MAX_TABS, THEMES, type DiskGrant, type Favorite, type FileIconSetting, type GroupBy, type IconSetId, type Layout, type Settings, UI_SCALES, VIEW_MODES, type ViewMode } from '@shared/types'
 
 interface StoredState extends Settings {
   bounds: Rectangle | null
@@ -69,6 +70,9 @@ const DEFAULTS: StoredState = {
   companionRelay: '',
   clipboardHistory: false,
   tourOffered: false,
+  devProjects: [],
+  devActiveProject: null,
+  devTasks: [],
   stocks: ['AAPL', 'MSFT', 'NVDA', '^GSPC'],
   mcpToken: '',
   mcpPort: 47321,
@@ -104,6 +108,9 @@ export function loadState(): StoredState {
   if (typeof state!.companionRelay !== 'string') state!.companionRelay = ''
   state!.clipboardHistory = state!.clipboardHistory === true
   state!.tourOffered = state!.tourOffered === true
+  state!.devProjects = Array.isArray(state!.devProjects) ? sanitizeDevProjects(state!.devProjects) : []
+  if (typeof state!.devActiveProject !== 'string') state!.devActiveProject = null
+  state!.devTasks = sanitizeDevTasks(state!.devTasks)
   state!.defaultAppAsked = state!.defaultAppAsked === true
   if (typeof state!.previousFolderHandler !== 'string') state!.previousFolderHandler = ''
   if (typeof state!.lastSeenVersion !== 'string') state!.lastSeenVersion = ''
@@ -143,9 +150,9 @@ export function updateState(patch: Partial<StoredState>): Error | null {
 }
 
 export function publicSettings(): Settings {
-  const { lastPath, showHidden, fuzzy, recursive, theme, columnWidths, layout, language, workspaces, activeWorkspace, consoleSidebar, consoleHistory, favorites, previewWidth, shortcuts, themeInfo, cleanLook, workspaceBar, lineNumbers, mediaColumns, transcribeEnabled, transcribeModel, expandFolders, autoUpdate, uiScale, iconSet, fileIconSet, activityEnabled, semanticEnabled, activityRetentionDays, fileAssistantEnabled, fileAssistantReadContent, sounds, soundVolume, music, musicVolume, mcpEnabled, mcpAllowWrite, recentFiles, companionEnabled, computersEnabled, companionRelay, stocks, clipboardHistory, tourOffered } =
+  const { lastPath, showHidden, fuzzy, recursive, theme, columnWidths, layout, language, workspaces, activeWorkspace, consoleSidebar, consoleHistory, favorites, previewWidth, shortcuts, themeInfo, cleanLook, workspaceBar, lineNumbers, mediaColumns, transcribeEnabled, transcribeModel, expandFolders, autoUpdate, uiScale, iconSet, fileIconSet, activityEnabled, semanticEnabled, activityRetentionDays, fileAssistantEnabled, fileAssistantReadContent, sounds, soundVolume, music, musicVolume, mcpEnabled, mcpAllowWrite, recentFiles, companionEnabled, computersEnabled, companionRelay, stocks, clipboardHistory, tourOffered, devProjects, devActiveProject, devTasks } =
     loadState()
-  return { lastPath, showHidden, fuzzy, recursive, theme, columnWidths, layout, language, workspaces, activeWorkspace, consoleSidebar, consoleHistory, favorites, previewWidth, shortcuts, themeInfo, cleanLook, workspaceBar, lineNumbers, mediaColumns, transcribeEnabled, transcribeModel, expandFolders, autoUpdate, uiScale, iconSet, fileIconSet, activityEnabled, semanticEnabled, activityRetentionDays, fileAssistantEnabled, fileAssistantReadContent, sounds, soundVolume, music, musicVolume, mcpEnabled, mcpAllowWrite, recentFiles, companionEnabled, computersEnabled, companionRelay, stocks, clipboardHistory, tourOffered }
+  return { lastPath, showHidden, fuzzy, recursive, theme, columnWidths, layout, language, workspaces, activeWorkspace, consoleSidebar, consoleHistory, favorites, previewWidth, shortcuts, themeInfo, cleanLook, workspaceBar, lineNumbers, mediaColumns, transcribeEnabled, transcribeModel, expandFolders, autoUpdate, uiScale, iconSet, fileIconSet, activityEnabled, semanticEnabled, activityRetentionDays, fileAssistantEnabled, fileAssistantReadContent, sounds, soundVolume, music, musicVolume, mcpEnabled, mcpAllowWrite, recentFiles, companionEnabled, computersEnabled, companionRelay, stocks, clipboardHistory, tourOffered, devProjects, devActiveProject, devTasks }
 }
 
 /** Only known keys with the right types may come from the renderer. */
@@ -185,6 +192,9 @@ export function sanitizeSettings(patch: unknown): Partial<Settings> {
   if (Array.isArray(p.stocks)) out.stocks = sanitizeStocks(p.stocks)
   if (typeof p.clipboardHistory === 'boolean') out.clipboardHistory = p.clipboardHistory
   if (typeof p.tourOffered === 'boolean') out.tourOffered = p.tourOffered
+  if (Array.isArray(p.devProjects)) out.devProjects = sanitizeDevProjects(p.devProjects)
+  if (Array.isArray(p.devTasks)) out.devTasks = sanitizeDevTasks(p.devTasks)
+  if (p.devActiveProject === null || (typeof p.devActiveProject === 'string' && p.devActiveProject.length < 4096)) out.devActiveProject = p.devActiveProject
   if ((UI_SCALES as readonly unknown[]).includes(p.uiScale)) out.uiScale = p.uiScale as number
   if ((ICON_SETS as readonly unknown[]).includes(p.iconSet)) out.iconSet = p.iconSet as IconSetId
   if (p.fileIconSet === 'match' || (ICON_SETS as readonly unknown[]).includes(p.fileIconSet)) out.fileIconSet = p.fileIconSet as FileIconSetting
@@ -210,6 +220,12 @@ export function sanitizeSettings(patch: unknown): Partial<Settings> {
     ) as Record<string, number>
   }
   return out
+}
+
+/** Absolute folder paths, without duplicates, at most MAX_DEV_PROJECTS. */
+function sanitizeDevProjects(value: unknown[]): string[] {
+  const paths = value.filter((v): v is string => typeof v === 'string' && v.length > 0 && v.length < 4096 && path.isAbsolute(v))
+  return [...new Set(paths)].slice(0, MAX_DEV_PROJECTS)
 }
 
 function sanitizeLayout(value: unknown): Layout | null {

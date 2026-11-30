@@ -1,0 +1,132 @@
+// Real Electron checks of Dev mode: isolated settings with a temporary TypeScript project as the open project,
+// the code graph (worker analysis, focus, opening the source at its line) and TextMate highlighting in the
+// opened file. AFINDER_SMOKE_ARTIFACTS=<dir> saves screenshots.
+const { app, BrowserWindow } = require('electron')
+const fs = require('node:fs')
+const path = require('node:path')
+const os = require('node:os')
+const assert = require('node:assert/strict')
+
+const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'afinder-devmode-'))
+const project = path.join(directory, 'shop')
+fs.mkdirSync(path.join(project, 'src', 'lib'), { recursive: true })
+fs.writeFileSync(path.join(project, 'tsconfig.json'), JSON.stringify({ compilerOptions: { baseUrl: '.', paths: { '@lib/*': ['src/lib/*'] } } }))
+fs.writeFileSync(path.join(project, 'src', 'lib', 'price.ts'), `/** Price with VAT. */\nexport function withVat(net: number): number {\n  return round(net * 1.21)\n}\n\nexport const round = (n: number): number => Math.round(n * 100) / 100\n`)
+fs.writeFileSync(path.join(project, 'src', 'cart.ts'), `import { withVat } from '@lib/price'\n\nexport class Cart {\n  items: number[] = []\n  total(): number {\n    return this.items.reduce((sum, n) => sum + withVat(n), 0)\n  }\n}\n`)
+fs.writeFileSync(path.join(project, 'src', 'App.tsx'), `import { Cart } from './cart'\n\nexport function Total({ cart }: { cart: Cart }) {\n  return <strong>{cart.total()}</strong>\n}\n\nexport function App() {\n  const cart = new Cart()\n  return <main><Total cart={cart} /></main>\n}\n`)
+
+const userData = path.join(directory, 'userData')
+fs.mkdirSync(userData)
+fs.writeFileSync(
+  path.join(userData, 'settings.json'),
+  JSON.stringify({ language: 'en', theme: 'apple', autoUpdate: false, tourOffered: true, lastPath: project, activeWorkspace: 'dev', devProjects: [project], devActiveProject: project })
+)
+app.setPath('userData', userData)
+
+let exitCode = 0
+app.once('will-quit', () => {
+  fs.rmSync(directory, { recursive: true, force: true })
+  app.exit(exitCode)
+})
+require(path.resolve(process.env.AFINDER_APP_ROOT ?? path.join(__dirname, '..'), 'out/main/index.js'))
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+async function until(check, message, ms = 20000) {
+  const deadline = Date.now() + ms
+  while (Date.now() < deadline) {
+    const result = await check()
+    if (result) return result
+    await sleep(80)
+  }
+  throw new Error(message)
+}
+
+app.whenReady().then(async () => {
+  try {
+    const win = await until(async () => {
+      const w = BrowserWindow.getAllWindows()[0]
+      return w && !w.webContents.isLoading() && (await w.webContents.executeJavaScript('!!document.querySelector(".dev-workspace")')) ? w : false
+    }, 'Dev mode did not open from the settings')
+    const js = (code) =>
+      win.webContents.executeJavaScript(code).catch((e) => {
+        console.error('Failed in page:', code.slice(0, 200))
+        throw e
+      })
+    const shot = async (name) => {
+      if (!process.env.AFINDER_SMOKE_ARTIFACTS) return
+      fs.mkdirSync(process.env.AFINDER_SMOKE_ARTIFACTS, { recursive: true })
+      fs.writeFileSync(path.join(process.env.AFINDER_SMOKE_ARTIFACTS, `dev-${name}.png`), (await win.webContents.capturePage()).toPNG())
+    }
+    win.setSize(1440, 900)
+    await sleep(300)
+
+    // No toolbar, address bar or status bar; the project with its branch-less header and the explorer.
+    assert.equal(await js(`[...document.querySelectorAll('.slot.dev-hidden')].every(s => s.offsetParent === null)`), true, 'Classic chrome shown in Dev mode')
+    assert.equal(await js(`document.querySelector('.dv-project-name').textContent`), 'shop')
+    await until(() => js(`document.querySelectorAll('.dv-explorer .dv-tree-row').length >= 2`), 'Explorer did not list the project')
+    await shot('1-empty')
+
+    // Code graph: analyse in the worker, then the most called symbol is the focus.
+    await js(`[...document.querySelectorAll('.dv-segment button')].find(b => b.textContent.includes('Code graph')).click()`)
+    await until(() => js(`!!document.querySelector('.dv-graph .dv-btn.primary')`), 'Code graph intro missing')
+    await js(`document.querySelector('.dv-graph .dv-btn.primary').click()`)
+    await until(() => js(`!!document.querySelector('.dv-graph-svg .dv-node.focus')`), 'Code graph did not render', 60000)
+    const names = await js(`[...document.querySelectorAll('.dv-graph-item')].map(i => i.textContent).join('|')`)
+    assert.match(names, /withVat/, 'withVat missing from the most called')
+    // Focus withVat: Cart.total calls it (through the @lib alias), it calls round.
+    await js(`[...document.querySelectorAll('.dv-graph-item')].find(i => i.textContent.includes('withVat')).click()`)
+    await until(() => js(`document.querySelector('.dv-node.focus .dv-node-name').textContent.includes('withVat')`), 'Focus did not move')
+    const nodes = await js(`[...document.querySelectorAll('.dv-node title')].map(n => n.textContent.split('\\n')[0]).join('|')`)
+    // Two levels each way: Total calls Cart.total (by its unique method name), App is a third level out.
+    for (const n of ['Cart.total', 'round', 'Total']) assert.ok(nodes.includes(n), `${n} missing around withVat: ${nodes}`)
+    assert.ok(await js(`document.querySelectorAll('.dv-edge').length >= 3`), 'Edges missing')
+    await sleep(300)
+    await shot('2-graph')
+    const inView = await js(`(() => { const f = document.querySelector('.dv-node.focus').getBoundingClientRect(); const c = document.querySelector('.dv-graph-canvas').getBoundingClientRect(); return f.left >= c.left && f.right <= c.right })()`)
+    assert.equal(inView, true, 'The focus is scrolled out of view')
+
+    // Double-click opens the source at the line, highlighted by the TextMate grammar.
+    await js(`[...document.querySelectorAll('.dv-node')].find(n => n.textContent.includes('Cart.total')).dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))`)
+    await until(() => js(`(document.querySelector('.dv-file-head')?.textContent ?? '').includes('cart.ts:5')`), 'Source did not open at the line')
+    await until(() => js(`!!document.querySelector('.dv-file .monaco-editor .view-line')`), 'Editor did not render', 30000)
+    // TextMate tokens get many distinct colours (Monarch would give TypeScript only a few).
+    const colours = await until(async () => {
+      const n = await js(`new Set([...document.querySelectorAll('.dv-file .view-line span span')].map(s => getComputedStyle(s).color)).size`)
+      return n >= 5 ? n : false
+    }, 'Source is not highlighted', 20000)
+    assert.ok(colours >= 5)
+    await sleep(300)
+    await shot('3-source')
+
+    // Scheduled tasks: a template fills the structured brief, the preview is the agent's prompt, saving stores it.
+    // Nothing is run here: on a developer's machine that would start a real agent.
+    await js(`[...document.querySelectorAll('.dv-segment button')].find(b => b.textContent.includes('Tasks')).click()`)
+    await until(() => js(`!!document.querySelector('.dv-tasks .dv-empty .dv-btn')`), 'Tasks view missing')
+    await js(`document.querySelector('.dv-tasks .dv-empty .dv-btn').click()`)
+    await until(() => js('!!document.querySelector(".context-menu")'), 'Template menu missing')
+    await js(`[...document.querySelectorAll('.context-menu .menu-item')].find(el => el.textContent.includes('Morning project overview')).click()`)
+    await until(() => js(`document.querySelector('.dv-task-title')?.value === 'Morning project overview'`), 'Template did not fill the task')
+    assert.equal(await js(`document.querySelectorAll('.dv-brief-part textarea').length`), 9, 'Brief parts missing')
+    await js(`document.querySelector('.dv-prompt-preview').open = true`)
+    const prompt = await js(`document.querySelector('.dv-prompt-preview pre').textContent`)
+    for (const part of ['## Goal', '## Where to look', '## What not to do', '## Rules', '.afinder/reports/morning-project-overview-']) assert.ok(prompt.includes(part), `Prompt lacks ${part}`)
+    await js(`[...document.querySelectorAll('.dv-task-toolbar .dv-btn')].find(b => b.textContent === 'Save').click()`)
+    await until(() => js(`document.querySelectorAll('.dv-task').length === 1`), 'Saved task not listed')
+    await js(`document.querySelector('.dv-task .dv-switch input').click()`)
+    await until(() => js(`(document.querySelector('.dv-task')?.textContent ?? '').includes('Next run')`), 'Enabled task shows no next run')
+    const stored = await until(() => {
+      const tasks = JSON.parse(fs.readFileSync(path.join(userData, 'settings.json'), 'utf8')).devTasks ?? []
+      return tasks.length === 1 && tasks[0].enabled ? tasks[0] : false
+    }, 'Task not saved to the settings')
+    assert.equal(stored.schedule.kind, 'daily')
+    assert.equal(stored.project, project)
+    await sleep(300)
+    await shot('4-tasks')
+    console.log('Dev mode smoke test passed')
+  } catch (err) {
+    console.error(err)
+    exitCode = 1
+  } finally {
+    app.quit()
+  }
+})

@@ -1,0 +1,444 @@
+import { useEffect, useMemo, useState } from 'react'
+import { t } from '@shared/i18n'
+import { compactTokens, shortModel, type SessionStatus } from '@shared/consoleStatus'
+import type { CodeGraph } from '@shared/codeGraph'
+import type { DevTask } from '@shared/devTasks'
+import type { GitStatus } from '@shared/git'
+import { baseName, isInside, joinPath, pathKey } from '@shared/paths'
+import type { TerminalProfiles } from '@shared/types'
+import type { DevTaskScheduler } from '../../app/useDevTaskScheduler'
+import type { MenuItem, MenuState } from '../ContextMenu'
+import { PROFILE_BADGE, SessionSlot, useStatuses, type ConsoleSession } from '../ConsolePanel'
+import { DevCodeGraph } from './DevCodeGraph'
+import { DevExplorer, type OpenRequest } from './DevExplorer'
+import { DevTasks } from './DevTasks'
+
+// Dev mode (the "dev" workspace): many projects with several AI agents each, in the style of Cursor's Agents
+// Window and BridgeSpace. Projects and their agents on the left, the active project's agent terminals as a
+// grid of tiles in the middle, its files and changes on the right. Sessions are the console's own
+// (useConsoleSessions); a session belongs to the deepest project folder its working directory lies in.
+
+const api = window.api
+
+/** Key of the pseudo-project holding sessions that are in no project's folder. */
+const OTHER = ''
+/** Git status of every project is re-read this often, so the sidebar follows the agents' work. */
+const GIT_POLL_MS = 8000
+
+interface Props {
+  projects: string[]
+  /** The shown project (a path from `projects`, or '' for sessions outside every project). */
+  active: string
+  sessions: ConsoleSession[]
+  /** The session whose terminal has the keyboard. */
+  focused: string | null
+  theme: string
+  /** The folder the classic view shows: offered as the first project. */
+  currentFolder: string
+  onSelectProject(path: string): void
+  onAddProject(path: string): void
+  onRemoveProject(path: string): void
+  onFocusSession(id: string | null): void
+  onCloseSession(id: string): void
+  /** Menu items starting agents (Claude Code, Codex, OpenCode, Terminal) in the folder. */
+  agentItems(cwd: string): MenuItem[]
+  onExit(): void
+  /** Scheduled agent tasks of every project (@shared/devTasks). */
+  tasks: DevTask[]
+  onTasksChange(tasks: DevTask[]): void
+  scheduler: DevTaskScheduler
+  profiles: TerminalProfiles | null
+  showMenu(menu: MenuState): void
+  showError(err: unknown): void
+}
+
+export function projectOf(cwd: string, projects: string[]): string {
+  let best = OTHER
+  for (const p of projects) if (isInside(cwd, p) && p.length > best.length) best = p
+  return best
+}
+
+const ATTENTION_FIRST: Record<SessionStatus, number> = { waiting: 0, working: 1, running: 2, idle: 3, ready: 4, ended: 5, exited: 6 }
+
+export function DevWorkspace(p: Props): React.JSX.Element {
+  const { statuses, attention } = useStatuses(p.sessions, p.focused, true)
+  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set())
+  const [maximized, setMaximized] = useState<string | null>(null)
+  const [explorer, setExplorer] = useState(true)
+  const [git, setGit] = useState<Record<string, GitStatus | null>>({})
+  const [view, setView] = useState<'agents' | 'graph' | 'tasks'>('agents')
+  /** Code graphs by project, kept while Dev mode is open; analysed only on request. */
+  const [graphs, setGraphs] = useState<Record<string, { graph: CodeGraph | null; loading: boolean; error: string | null }>>({})
+  const [open, setOpen] = useState<OpenRequest | null>(null)
+
+  const byProject = useMemo(() => {
+    const map = new Map<string, ConsoleSession[]>()
+    for (const s of p.sessions) {
+      const key = projectOf(s.cwd, p.projects)
+      map.set(key, [...(map.get(key) ?? []), s])
+    }
+    return map
+  }, [p.sessions, p.projects])
+  const others = byProject.get(OTHER) ?? []
+  const tiles = byProject.get(p.active) ?? []
+
+  // Branch and changes of every project; the explorer marks changed files with the same answer.
+  const projectsKey = p.projects.join('\n')
+  useEffect(() => {
+    let alive = true
+    const projects = projectsKey ? projectsKey.split('\n') : []
+    const read = (): void => {
+      for (const path of projects) {
+        void api.gitStatus(path).then(
+          (status) => alive && setGit((g) => ({ ...g, [path]: status })),
+          () => alive && setGit((g) => ({ ...g, [path]: null }))
+        )
+      }
+    }
+    read()
+    const timer = setInterval(read, GIT_POLL_MS)
+    return () => {
+      alive = false
+      clearInterval(timer)
+    }
+  }, [projectsKey])
+
+  // A maximized tile that went away (closed, other project) gives the grid back.
+  const tileKey = tiles.map((s) => s.id).join()
+  useEffect(() => {
+    if (maximized && !tileKey.split(',').includes(maximized)) setMaximized(null)
+  }, [maximized, tileKey])
+
+  const shown = maximized ? tiles.filter((s) => s.id === maximized) : tiles
+  const columns = shown.length <= 1 ? 1 : shown.length <= 4 ? 2 : shown.length <= 9 ? 3 : 4
+  const rows = Math.max(1, Math.ceil(shown.length / columns))
+
+  const menuBelow = (e: React.MouseEvent, items: MenuItem[]): void => {
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect()
+    p.showMenu({ x: r.left, y: r.bottom + 2, items })
+  }
+  const addMenu = (e: React.MouseEvent): void => {
+    const current = p.currentFolder
+    const known = p.projects.some((x) => pathKey(x) === pathKey(current))
+    menuBelow(e, [
+      { label: t('dev.addCurrent', { name: baseName(current) || current }), disabled: known, title: current, onClick: () => p.onAddProject(current) },
+      {
+        label: t('dev.chooseFolder'),
+        onClick: () =>
+          void api.fileAssistant.pickFolder().then((path) => path && p.onAddProject(path), p.showError)
+      }
+    ])
+  }
+  const projectMenu = (path: string, e: React.MouseEvent): void => {
+    e.preventDefault()
+    p.showMenu({
+      x: e.clientX,
+      y: e.clientY,
+      items: [
+        { label: t('dev.newAgent'), items: p.agentItems(path) },
+        { label: t('dev.openInFinder'), onClick: () => void api.open(path).catch(p.showError) },
+        'separator',
+        { label: t('dev.removeProject'), onClick: () => p.onRemoveProject(path) }
+      ]
+    })
+  }
+  const toggle = (key: string): void =>
+    setCollapsed((set) => {
+      const next = new Set(set)
+      if (!next.delete(key)) next.add(key)
+      return next
+    })
+
+  const agents = p.sessions.filter((s) => s.profile !== 'shell' && s.exitCode === null)
+  const count = (status: SessionStatus): number => agents.filter((s) => statuses[s.id] === status).length
+
+  const renderAgent = (s: ConsoleSession): React.ReactNode => {
+    const status = statuses[s.id] ?? 'ready'
+    const a = s.agent
+    const flagged = attention.has(s.id)
+    return (
+      <div
+        key={s.id}
+        className={`dv-agent${s.id === p.focused ? ' current' : ''}${flagged ? ' attention' : ''}`}
+        title={s.cwd}
+        onMouseDown={(e) => {
+          if (e.button === 1) return p.onCloseSession(s.id)
+          if (e.button !== 0) return
+          p.onFocusSession(s.id)
+        }}
+      >
+        <span className={`status-dot ${status}${flagged ? ' attention' : ''}`} />
+        <div className="dv-agent-text">
+          <div className="dv-agent-name">
+            <span className={`console-badge ${s.profile}`}>{PROFILE_BADGE[s.profile]}</span>
+            <span className="dv-ellipsis">{a?.thread || s.title}</span>
+          </div>
+          <div className="dv-agent-sub dv-ellipsis">
+            {flagged && status !== 'waiting' ? t('console.status.done') : t(`console.status.${status}` as const)}
+            {a?.activity && status !== 'ended' && status !== 'exited' ? ` · ${a.activity}` : ''}
+          </div>
+        </div>
+        <button className="dv-icon-btn dv-hover-only" title={t('console.close')} onMouseDown={(e) => e.stopPropagation()} onClick={() => p.onCloseSession(s.id)}>
+          ✕
+        </button>
+      </div>
+    )
+  }
+
+  const renderProject = (path: string): React.ReactNode => {
+    const list = byProject.get(path) ?? []
+    const status = git[path]
+    const changes = status ? Object.keys(status.files).length : 0
+    const working = list.filter((s) => statuses[s.id] === 'working').length
+    const waiting = list.filter((s) => statuses[s.id] === 'waiting' || attention.has(s.id)).length
+    const open = !collapsed.has(path)
+    return (
+      <div key={path} className={`dv-project${path === p.active ? ' current' : ''}`}>
+        <div
+          className="dv-project-head"
+          title={path}
+          onClick={() => p.onSelectProject(path)}
+          onContextMenu={(e) => projectMenu(path, e)}
+        >
+          <button
+            className={`dv-twisty${open ? ' open' : ''}`}
+            onClick={(e) => {
+              e.stopPropagation()
+              toggle(path)
+            }}
+          >
+            ›
+          </button>
+          <div className="dv-project-text">
+            <div className="dv-project-name dv-ellipsis">{baseName(path) || path}</div>
+            {status?.branch && (
+              <div className="dv-project-branch dv-ellipsis">
+                ⎇ {status.branch}
+                {changes > 0 && <span className="dv-changes"> · {t('dev.changesCount', { count: changes })}</span>}
+              </div>
+            )}
+          </div>
+          {working > 0 && (
+            <span className="dv-pill working" title={t('console.summary.working')}>
+              {working}
+            </span>
+          )}
+          {waiting > 0 && (
+            <span className="dv-pill waiting" title={t('console.summary.waiting')}>
+              {waiting}
+            </span>
+          )}
+          <button
+            className="dv-icon-btn"
+            title={t('dev.newAgent')}
+            onClick={(e) => {
+              e.stopPropagation()
+              menuBelow(e, p.agentItems(path))
+            }}
+          >
+            +
+          </button>
+        </div>
+        {open && list.length > 0 && <div className="dv-agents">{[...list].sort((x, y) => ATTENTION_FIRST[statuses[x.id] ?? 'ready'] - ATTENTION_FIRST[statuses[y.id] ?? 'ready']).map(renderAgent)}</div>}
+      </div>
+    )
+  }
+
+  const analyse = (root: string): void => {
+    setGraphs((g) => ({ ...g, [root]: { graph: g[root]?.graph ?? null, loading: true, error: null } }))
+    void api.codeGraph(root).then(
+      (graph) => setGraphs((g) => ({ ...g, [root]: { graph, loading: false, error: null } })),
+      (err: unknown) => setGraphs((g) => ({ ...g, [root]: { graph: g[root]?.graph ?? null, loading: false, error: err instanceof Error ? err.message : String(err) } }))
+    )
+  }
+  const openSource = (file: string, line: number): void => {
+    setExplorer(true)
+    setOpen({ path: joinPath(p.active, file.split('/').join(p.active.includes('\\') ? '\\' : '/')), line, seq: Date.now() })
+  }
+  const graphState = graphs[p.active]
+  const projectTasks = p.tasks.filter((x) => x.project === p.active)
+
+  const activeName = p.active === OTHER ? t('dev.otherSessions') : baseName(p.active) || p.active
+  const activeGit = p.active ? git[p.active] : null
+
+  return (
+    <div className="dev-workspace">
+      <aside className="dv-sidebar">
+        <div className="dv-side-head">
+          <span>{t('dev.projects')}</span>
+          <button className="dv-icon-btn" title={t('dev.addProject')} onClick={addMenu}>
+            +
+          </button>
+        </div>
+        <div className="dv-project-list">
+          {p.projects.map(renderProject)}
+          {others.length > 0 && (
+            <div className={`dv-project${p.active === OTHER ? ' current' : ''}`}>
+              <div className="dv-project-head" onClick={() => p.onSelectProject(OTHER)}>
+                <span className="dv-twisty open">›</span>
+                <div className="dv-project-text">
+                  <div className="dv-project-name dv-muted">{t('dev.otherSessions')}</div>
+                </div>
+              </div>
+              <div className="dv-agents">{others.map(renderAgent)}</div>
+            </div>
+          )}
+          {p.projects.length === 0 && others.length === 0 && <div className="dv-side-empty">{t('dev.noProjects')}</div>}
+        </div>
+        <div className="dv-side-foot">
+          <button className="dv-exit" onClick={p.onExit} title={t('devMode.off')}>
+            ⎋ {t('dev.exit')}
+          </button>
+        </div>
+      </aside>
+
+      <main className="dv-center">
+        <div className="dv-center-head">
+          <span className="dv-center-title dv-ellipsis">{activeName}</span>
+          {activeGit?.branch && <span className="dv-branch">⎇ {activeGit.branch}</span>}
+          {p.active !== OTHER && (
+            <div className="dv-segment" role="tablist">
+              <button role="tab" aria-selected={view === 'agents'} className={view === 'agents' ? 'on' : ''} onClick={() => setView('agents')}>
+                {t('dev.view.agents')}
+                {tiles.length > 0 && <span className="dv-pill">{tiles.length}</span>}
+              </button>
+              <button role="tab" aria-selected={view === 'graph'} className={view === 'graph' ? 'on' : ''} onClick={() => setView('graph')}>
+                {t('dev.view.graph')}
+              </button>
+              <button role="tab" aria-selected={view === 'tasks'} className={view === 'tasks' ? 'on' : ''} onClick={() => setView('tasks')}>
+                {t('dev.view.tasks')}
+                {projectTasks.some((x) => x.enabled) && <span className="dv-pill">{projectTasks.filter((x) => x.enabled).length}</span>}
+              </button>
+            </div>
+          )}
+          <span className="dv-spacer" />
+          {p.active !== OTHER && (
+            <button className="dv-btn" onClick={(e) => menuBelow(e, p.agentItems(p.active))}>
+              + {t('dev.newAgent')}
+            </button>
+          )}
+          <button className={`dv-icon-btn${explorer ? ' on' : ''}`} title={t('dev.togglePanel')} aria-pressed={explorer} onClick={() => setExplorer(!explorer)}>
+            ◨
+          </button>
+        </div>
+        {view === 'graph' && p.active !== OTHER && (
+          <DevCodeGraph
+            key={p.active}
+            root={p.active}
+            graph={graphState?.graph ?? null}
+            loading={graphState?.loading ?? false}
+            error={graphState?.error ?? null}
+            onAnalyse={() => analyse(p.active)}
+            onOpen={openSource}
+          />
+        )}
+        {view === 'tasks' && p.active !== OTHER && (
+          <DevTasks
+            key={p.active}
+            project={p.active}
+            tasks={projectTasks}
+            profiles={p.profiles}
+            onChange={(list) => p.onTasksChange([...p.tasks.filter((x) => x.project !== p.active), ...list])}
+            onRunNow={(task) => void p.scheduler.runNow(task)}
+            sessionOf={p.scheduler.sessionOf}
+            onShowSession={(id) => {
+              setView('agents')
+              p.onFocusSession(id)
+            }}
+            onOpenFile={(path) => {
+              setExplorer(true)
+              setOpen({ path, line: 0, seq: Date.now() })
+            }}
+            showMenu={p.showMenu}
+          />
+        )}
+        {/* The tiles stay mounted under the other views: terminals keep their place and size. */}
+        <div className="dv-grid" hidden={view !== 'agents' && p.active !== OTHER} style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`, gridTemplateRows: `repeat(${rows}, minmax(0, 1fr))` }}>
+          {shown.map((s) => {
+            const status = statuses[s.id] ?? 'ready'
+            const a = s.agent
+            const percent = a?.contextTokens && a.contextWindow ? Math.min(100, Math.round((a.contextTokens / a.contextWindow) * 100)) : null
+            return (
+              <section
+                key={s.id}
+                className={`dv-tile${s.id === p.focused ? ' current' : ''}${attention.has(s.id) ? ' attention' : ''} ${status}`}
+                onMouseDownCapture={() => s.id !== p.focused && p.onFocusSession(s.id)}
+              >
+                <header className="dv-tile-head" onDoubleClick={() => setMaximized(maximized === s.id ? null : s.id)}>
+                  <span className={`status-dot ${status}`} />
+                  <span className={`console-badge ${s.profile}`}>{PROFILE_BADGE[s.profile]}</span>
+                  <span className="dv-tile-title dv-ellipsis" title={s.cwd}>
+                    {a?.thread || s.title}
+                  </span>
+                  <span className="dv-tile-status">{t(`console.status.${status}` as const)}</span>
+                  {a?.model && <span className="dv-tile-meta">{shortModel(a.model)}</span>}
+                  {percent !== null && (
+                    <span className={`dv-tile-meta${percent >= 90 ? ' full' : percent >= 70 ? ' high' : ''}`} title={t('console.context', { used: a!.contextTokens!.toLocaleString(), total: a!.contextWindow!.toLocaleString(), percent })}>
+                      {compactTokens(a!.contextTokens!)} · {percent} %
+                    </span>
+                  )}
+                  <button className="dv-icon-btn" title={t(maximized === s.id ? 'dev.restore' : 'dev.maximize')} onClick={() => setMaximized(maximized === s.id ? null : s.id)}>
+                    {maximized === s.id ? '❐' : '□'}
+                  </button>
+                  <button className="dv-icon-btn" title={t('console.close')} onClick={() => p.onCloseSession(s.id)}>
+                    ✕
+                  </button>
+                </header>
+                {a?.activity && status !== 'ended' && status !== 'exited' && <div className="dv-tile-activity dv-ellipsis">{a.activity}</div>}
+                <SessionSlot id={s.id} className="dv-tile-screen" />
+              </section>
+            )
+          })}
+          {shown.length === 0 && (
+            <div className="dv-empty">
+              {p.projects.length === 0 ? (
+                <>
+                  <h2>{t('dev.welcome')}</h2>
+                  <p>{t('dev.noProjects')}</p>
+                  <div className="dv-empty-actions">
+                    <button className="dv-btn primary" onClick={() => p.onAddProject(p.currentFolder)}>
+                      {t('dev.addCurrent', { name: baseName(p.currentFolder) || p.currentFolder })}
+                    </button>
+                    <button className="dv-btn" onClick={() => void api.fileAssistant.pickFolder().then((path) => path && p.onAddProject(path), p.showError)}>
+                      {t('dev.chooseFolder')}
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <h2>{activeName}</h2>
+                  <p>{t('dev.noAgents')}</p>
+                  <div className="dv-empty-actions">
+                    {p.active !== OTHER &&
+                      p.agentItems(p.active).map((item, i) =>
+                        item === 'separator' || 'items' in item ? null : (
+                          <button key={i} className={`dv-btn${i === 0 ? ' primary' : ''}`} disabled={item.disabled} onClick={item.onClick}>
+                            {item.label}
+                          </button>
+                        )
+                      )}
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+        </div>
+      </main>
+
+      {explorer && p.active !== OTHER && <DevExplorer key={p.active} root={p.active} git={activeGit ?? null} theme={p.theme} showError={p.showError} open={open} />}
+
+      <footer className="dv-status">
+        <span>{t('dev.summary.projects', { count: p.projects.length })}</span>
+        <span>{t('dev.summary.agents', { count: agents.length })}</span>
+        <span className="dv-status-item working">
+          <span className="status-dot working" /> {t('console.status.working')}: {count('working')}
+        </span>
+        <span className="dv-status-item waiting">
+          <span className="status-dot waiting" /> {t('console.status.waiting')}: {count('waiting')}
+        </span>
+        <span className="dv-spacer" />
+        <span className="dv-muted dv-ellipsis">{p.active}</span>
+      </footer>
+    </div>
+  )
+}

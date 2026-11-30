@@ -9,6 +9,7 @@ import type { DeviceKind } from './companion/crypto'
 import type { ComposeAction, ContainerAction, DockerContainer, DockerDiskUsage, DockerImage, DockerInspect, DockerNetwork, DockerPruneKind, DockerStatus, DockerStreamEvent, DockerUsage, DockerVolume } from './docker'
 import type { DoomStatus } from './doom'
 import type { AssistantApplied, AssistantApply, AssistantPlan, AssistantRequest, AssistantStatus } from './fileAssistant'
+import type { CodeGraph } from './codeGraph'
 import type { CommitDetails, DiffSource, FileDiff, GitAction, GitBlame, GitFile, GitStatus, GraphCommit, RepoState } from './git'
 import type { FileKind, Listing, Place, ScreenshotMode, ScreenshotResult, SearchBatch, SearchRequest, SheetPreview, SizeUpdate, TailChunk, TailInfo } from './model/files'
 import type { BtcQuote, CompanionStatus, FeedbackDraft, McpStatus, McpView, SystemInfo } from './model/services'
@@ -168,6 +169,8 @@ export interface AfinderApi {
   gitGraph(path: string, ref: string | null, limit: number): Promise<GraphCommit[]>
   /** Message, author and changed files of a commit. */
   gitCommit(path: string, hash: string): Promise<CommitDetails>
+  /** Dev mode: who calls whom in the folder's JavaScript / TypeScript code (analysed in a worker). */
+  codeGraph(root: string): Promise<CodeGraph>
   /** Looks for a newer version now and tells the user the result in a dialog. */
   checkForUpdates(): Promise<void>
   /** "What's new": notes bundled with this build; `pending` is true once after an update. */

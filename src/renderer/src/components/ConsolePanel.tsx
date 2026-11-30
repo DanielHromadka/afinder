@@ -10,6 +10,7 @@ import { attach, lastOutputAt, quotePaths, takeRedraw } from '@renderer/lib/cons
 import { dragging } from '@renderer/lib/dnd'
 import { keys, withShortcut } from '@renderer/lib/keys'
 import { onLookChange } from '@renderer/lib/look'
+import { useSessionSlot } from '@renderer/lib/sessionHosts'
 import { ConsoleHistory } from './ConsoleHistory'
 import { ConsoleSidebar } from './ConsoleSidebar'
 
@@ -58,13 +59,21 @@ interface Props {
   onNewMenu(e: React.MouseEvent): void
   /** Earlier agent sessions to resume. */
   onPastSessions(): void
+  /** The terminals are shown elsewhere (Dev mode's tiles). */
+  released: boolean
+}
+
+/** Where a session's terminal shows (lib/sessionHosts.ts). */
+export function SessionSlot({ id, hidden, className }: { id: string; hidden?: boolean; className?: string }): React.JSX.Element {
+  const ref = useSessionSlot(id)
+  return <div ref={ref} className={`session-slot${hidden ? ' hidden' : ''}${className ? ` ${className}` : ''}`} />
 }
 
 /**
  * Status of every session, re-evaluated each second (output activity has no event of its own), and the
  * sessions that changed status while the user was not looking at them.
  */
-function useStatuses(sessions: ConsoleSession[], active: string | null, visible: boolean): {
+export function useStatuses(sessions: ConsoleSession[], active: string | null, visible: boolean): {
   statuses: Record<string, SessionStatus>
   attention: ReadonlySet<string>
 } {
@@ -169,9 +178,8 @@ export function ConsolePanel(p: Props): React.JSX.Element {
           />
         )}
         <div className="console-screen">
-          {p.sessions.map((s) => (
-            <XtermView key={s.id} id={s.id} exitCode={s.exitCode} visible={!p.hidden && s.id === p.active} theme={p.theme} />
-          ))}
+          {/* Dev mode shows the terminals in its own tiles; the console then gives up its slots. */}
+          {!p.released && p.sessions.map((s) => <SessionSlot key={s.id} id={s.id} hidden={s.id !== p.active} />)}
           {p.sessions.length === 0 && !p.sidebar && <div className="console-empty">{t('console.empty')}</div>}
         </div>
         {p.history && <ConsoleHistory session={p.sessions.find((s) => s.id === p.active) ?? null} status={p.active ? statuses[p.active] : undefined} />}
@@ -180,8 +188,12 @@ export function ConsolePanel(p: Props): React.JSX.Element {
   )
 }
 
-/** Memoized: the panel re-renders every second for the statuses, the terminals need not. */
-const XtermView = memo(function XtermView({ id, exitCode, visible, theme }: { id: string; exitCode: number | null; visible: boolean; theme: string }): React.JSX.Element {
+/**
+ * One session's terminal, rendered once (App portals it into the session's host) wherever it is shown.
+ * Memoized: the panels re-render every second for the statuses, the terminals need not. `focus` takes the
+ * keyboard when it turns true; `visible` only decides whether the view fits itself.
+ */
+export const XtermView = memo(function XtermView({ id, exitCode, visible, focus, theme }: { id: string; exitCode: number | null; visible: boolean; focus: boolean; theme: string }): React.JSX.Element {
   const hostRef = useRef<HTMLDivElement>(null)
   const termRef = useRef<Terminal | null>(null)
   const fitRef = useRef<FitAddon | null>(null)
@@ -250,10 +262,12 @@ const XtermView = memo(function XtermView({ id, exitCode, visible, theme }: { id
   }, [id])
 
   useEffect(() => {
-    if (!visible) return
+    if (!visible || hostRef.current?.offsetParent === null) return
     fitRef.current?.fit()
-    termRef.current?.focus()
   }, [visible])
+  useEffect(() => {
+    if (focus) termRef.current?.focus()
+  }, [focus])
 
   useEffect(() => {
     if (termRef.current) termRef.current.options.theme = readTheme()
@@ -273,7 +287,7 @@ const XtermView = memo(function XtermView({ id, exitCode, visible, theme }: { id
   return (
     <div
       ref={hostRef}
-      className={`xterm-host${visible ? '' : ' hidden'}`}
+      className="xterm-host"
       // Files dropped on the console are typed in as quoted paths – handy for pointing an agent at files.
       onDragOver={(e) => {
         if (!e.dataTransfer.types.includes('Files')) return

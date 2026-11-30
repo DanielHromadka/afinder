@@ -1,5 +1,6 @@
 // Settings, themes, views and the saved window layout.
 
+import type { DevTask } from '../devTasks'
 import type { LanguageSetting } from '../i18n'
 import type { ShortcutOverrides } from '../shortcuts'
 import type { Workspace } from '../workspace'
@@ -85,6 +86,7 @@ export interface Favorite {
 export const MAX_FAVORITES = 100
 export const MAX_PANES = 4
 export const MAX_TABS = 30
+export const MAX_DEV_PROJECTS = 24
 
 export interface Settings {
   lastPath: string | null
@@ -165,4 +167,10 @@ export interface Settings {
   clipboardHistory: boolean
   /** The guided tour was offered once (after the first start); it stays in the Help menu and on F1. */
   tourOffered: boolean
+  /** Dev mode's open projects (folders), in sidebar order. */
+  devProjects: string[]
+  /** The project Dev mode shows; null = the first one. */
+  devActiveProject: string | null
+  /** Dev mode's scheduled agent tasks (@shared/devTasks). */
+  devTasks: DevTask[]
 }

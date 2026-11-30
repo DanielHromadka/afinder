@@ -132,6 +132,7 @@ const api: AfinderApi = {
   gitDiff: (p, source) => call(IPC.gitDiff, p, source),
   gitGraph: (p, ref, limit) => call(IPC.gitGraph, p, ref, limit),
   gitCommit: (p, hash) => call(IPC.gitCommit, p, hash),
+  codeGraph: (root) => call(IPC.codeGraph, root),
   checkForUpdates: () => call(IPC.checkForUpdates),
   releaseNotes: { list: () => call(IPC.releaseNotes), pending: () => call(IPC.releaseNotesPending) },
   defaultApp: {

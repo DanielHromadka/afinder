@@ -68,6 +68,7 @@ export interface IpcContract {
   [IPC.gitDiff]: AfinderApi['gitDiff']
   [IPC.gitGraph]: AfinderApi['gitGraph']
   [IPC.gitCommit]: AfinderApi['gitCommit']
+  [IPC.codeGraph]: AfinderApi['codeGraph']
   [IPC.checkForUpdates]: AfinderApi['checkForUpdates']
   [IPC.releaseNotes]: AfinderApi['releaseNotes']['list']
   [IPC.releaseNotesPending]: AfinderApi['releaseNotes']['pending']

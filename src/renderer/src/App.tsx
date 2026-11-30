@@ -2,9 +2,9 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, use
 import { createPortal } from 'react-dom'
 import { resolveLanguage, setLanguage, setOs, t, type LanguageSetting, type MessageKey } from '@shared/i18n'
 import { AGENT_KINDS } from '@shared/agentSessions'
-import { dirOf, samePath } from '@shared/paths'
+import { dirOf, pathKey, samePath } from '@shared/paths'
 import type { RemoteConnection, RemoteMount, RemoteType } from '@shared/remote'
-import { MAX_PANES, type Place, type TerminalProfile, type WindowHandover } from '@shared/types'
+import { MAX_DEV_PROJECTS, MAX_PANES, type Place, type TerminalProfile, type WindowHandover } from '@shared/types'
 import { EDITORS, type Editor } from '@shared/workspace'
 import { lookChanged } from '@renderer/lib/look'
 import {
@@ -28,6 +28,7 @@ import {
 } from './app/paneModel'
 import { useAppKeyboard } from './app/useAppKeyboard'
 import { PROFILE_NAMES, useConsoleSessions } from './app/useConsoleSessions'
+import { useDevTaskScheduler } from './app/useDevTaskScheduler'
 import { useSettingsSync } from './app/useSettingsSync'
 import { useWorkspaceLayout } from './app/useWorkspaceLayout'
 import { PANE_LABELS, windowCommands } from './app/windowCommands'
@@ -36,8 +37,9 @@ import { AgentSessionsDialog } from './components/AgentSessionsDialog'
 import { AutomationsDialog } from './components/AutomationsDialog'
 import { BtcTicker } from './components/BtcTicker'
 import { CommandPalette } from './components/CommandPalette'
-import { ConsolePanel, PROFILE_BADGE } from './components/ConsolePanel'
+import { ConsolePanel, PROFILE_BADGE, XtermView } from './components/ConsolePanel'
 import { ContextMenu, type MenuItem, type MenuState } from './components/ContextMenu'
+import { DevWorkspace, projectOf } from './components/dev/DevWorkspace'
 import { DiskAccessOffer, useDiskGrants } from './components/DiskAccess'
 import { ErrorDialog } from './components/ErrorDialog'
 import { FeedbackDialog } from './components/FeedbackDialog'
@@ -61,6 +63,7 @@ import { dragging } from './lib/dnd'
 import { applyShortcuts, keys } from './lib/keys'
 import type { PaletteCommand } from './lib/palette'
 import { setRemoteMounts } from './lib/remotes'
+import { sessionHost } from './lib/sessionHosts'
 import { configureSound, playSound } from './lib/sound'
 import { useBtcQuote } from './lib/useThemeInfo'
 
@@ -425,6 +428,39 @@ export function App(): React.JSX.Element {
     ]
   }
 
+  /** Dev mode's "new agent" menu: only what starts a session in the project. */
+  const agentMenuItems = (cwd: string): MenuItem[] => consoleMenuItems(cwd).slice(0, 5)
+
+  // ---- Dev mode ----------------------------------------------------------------------------------
+
+  const devProjects = settings?.devProjects ?? []
+  const devActive = (() => {
+    const chosen = settings?.devActiveProject
+    if (chosen === '' || (chosen && devProjects.some((x) => pathKey(x) === pathKey(chosen)))) return chosen
+    return devProjects[0] ?? ''
+  })()
+  const addDevProject = (path: string): void => {
+    if (!settings) return
+    const known = devProjects.find((x) => pathKey(x) === pathKey(path))
+    if (known) return updateSettings({ devActiveProject: known })
+    if (devProjects.length >= MAX_DEV_PROJECTS) return showError(new Error(t('dev.tooMany', { count: MAX_DEV_PROJECTS })))
+    updateSettings({ devProjects: [...devProjects, path], devActiveProject: path })
+  }
+  const removeDevProject = (path: string): void => {
+    const rest = devProjects.filter((x) => x !== path)
+    updateSettings({ devProjects: rest, devActiveProject: devActive === path ? (rest[0] ?? null) : devActive })
+  }
+  // Scheduled agent tasks wake in the main window, whether Dev mode is on or not.
+  const scheduler = useDevTaskScheduler({ settings, updateSettings, consoles, profiles: consoles.profiles })
+
+  // A session that becomes active in Dev mode (a new agent, one picked in the sidebar) brings its project up.
+  const activeSessionCwd = consoles.sessions.find((x) => x.id === consoles.activeSession)?.cwd
+  useEffect(() => {
+    if (!layout.devMode || !activeSessionCwd) return
+    const project = projectOf(activeSessionCwd, devProjects)
+    if (project !== devActive) updateSettings({ devActiveProject: project })
+  }, [layout.devMode, consoles.activeSession])
+
   const showConsoleNewMenu = (e: React.MouseEvent): void => {
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect()
     const items = consoleMenuItems(focusedPath)
@@ -563,9 +599,10 @@ export function App(): React.JSX.Element {
       <div className="xp-window app">
         {settings?.theme === 'matrix' && <MatrixRain />}
         <TitleBar title={title} extra={btc && <BtcTicker quote={btc} />} />
-        <div className="slot" ref={toolbarSlot} />
-        <div className="slot" ref={addressSlot} />
-        {ready && ws && settings?.workspaceBar && (
+        {/* Dev mode has no toolbar, address bar, workspace tabs or status bar: the slots stay (TabView renders into them) but hide. */}
+        <div className="slot dev-hidden" ref={toolbarSlot} />
+        <div className="slot dev-hidden" ref={addressSlot} />
+        {ready && ws && settings?.workspaceBar && !layout.devMode && (
           <WorkspaceBar
             workspaces={workspaces}
             active={ws.id}
@@ -580,7 +617,33 @@ export function App(): React.JSX.Element {
           />
         )}
         <ScreenShareBanner enabled={!!(settings?.companionEnabled || settings?.computersEnabled)} />
-        <div className="main workspace-body">{layout.shownTree && <AreaTree node={layout.shownTree} path="" renderArea={renderArea} onRatio={layout.setRatio} />}</div>
+        {layout.devMode && settings ? (
+          <div className="main dev-body">
+            <DevWorkspace
+              projects={devProjects}
+              active={devActive}
+              sessions={consoles.sessions}
+              focused={consoles.activeSession}
+              theme={settings.theme}
+              currentFolder={focusedPath}
+              onSelectProject={(path) => updateSettings({ devActiveProject: path })}
+              onAddProject={addDevProject}
+              onRemoveProject={removeDevProject}
+              onFocusSession={consoles.setActiveSession}
+              onCloseSession={consoles.close}
+              agentItems={agentMenuItems}
+              onExit={layout.toggleDevMode}
+              tasks={settings.devTasks}
+              onTasksChange={(devTasks) => updateSettings({ devTasks })}
+              scheduler={scheduler}
+              profiles={consoles.profiles}
+              showMenu={setMenu}
+              showError={showError}
+            />
+          </div>
+        ) : (
+          <div className="main workspace-body">{layout.shownTree && <AreaTree node={layout.shownTree} path="" renderArea={renderArea} onRatio={layout.setRatio} />}</div>
+        )}
         {/* Editors not shown in the workspace wait here, mounted, so tabs and terminals keep their state. */}
         <div className="area-parking" ref={parking} aria-hidden="true" />
         {createPortal(
@@ -687,8 +750,24 @@ export function App(): React.JSX.Element {
               onHide={() => setConsoleOpen(false)}
               onNewMenu={showConsoleNewMenu}
               onPastSessions={() => setPastSessions(true)}
+              released={layout.devMode}
             />,
             hosts.console
+          )}
+        {/* Each session's terminal, rendered once into its own host; the console or Dev mode's tiles show it. */}
+        {settings &&
+          consoles.sessions.map((s) =>
+            createPortal(
+              <XtermView
+                id={s.id}
+                exitCode={s.exitCode}
+                visible={layout.devMode ? projectOf(s.cwd, devProjects) === devActive : consoleOpen && s.id === consoles.activeSession}
+                focus={layout.devMode ? s.id === consoles.activeSession : consoleOpen && s.id === consoles.activeSession}
+                theme={settings.theme}
+              />,
+              sessionHost(s.id),
+              s.id
+            )
           )}
         {settings &&
           createPortal(
@@ -730,7 +809,7 @@ export function App(): React.JSX.Element {
             hosts.stocks
           )}
         {layout.areaDrag.target && <DockOverlay target={layout.areaDrag.target} />}
-        <div className="slot" ref={statusSlot} />
+        <div className="slot dev-hidden" ref={statusSlot} />
         {menu && <ContextMenu {...menu} onClose={() => setMenu(null)} />}
         {palette && <CommandPalette commands={palette} onClose={() => setPalette(null)} />}
         {remoteDialog && (

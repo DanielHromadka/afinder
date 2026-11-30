@@ -4,6 +4,7 @@ import { t } from '@shared/i18n'
 import type { RunTarget, TerminalProfile, TerminalProfiles } from '@shared/types'
 import { forget as forgetConsole, prime as primeConsole, quotePaths } from '@renderer/lib/consoleStream'
 import { folderLabel } from '@renderer/lib/places'
+import { forgetHost } from '@renderer/lib/sessionHosts'
 import { remoteMountOf } from '@renderer/lib/remotes'
 import type { ConsoleSession } from '../components/ConsolePanel'
 
@@ -30,8 +31,8 @@ export interface ConsoleSessions {
   liveSession: ConsoleSession | null
   /** Agents still running (not quit back to the shell) – their folder's tabs show a badge leading to them. */
   runningAgents: ConsoleSession[]
-  /** `prompt` starts an agent with that first message (the AI actions on files). */
-  open(profile: TerminalProfile, cwd: string, prompt?: string): Promise<void>
+  /** `prompt` starts an agent with that first message (the AI actions on files); resolves to the session id, null on failure. */
+  open(profile: TerminalProfile, cwd: string, prompt?: string, title?: string): Promise<string | null>
   /** Reopens an earlier agent conversation (claude --resume, codex resume, opencode -s) in its folder. */
   resume(session: AgentSession): Promise<boolean>
   /** A project command (npm script, Python entry point) for `path` in a new shell session. */
@@ -75,14 +76,17 @@ export function useConsoleSessions(options: { reveal(): void; showError(err: unk
     }
   }
 
-  const open = async (profile: TerminalProfile, cwd: string, prompt?: string): Promise<void> => {
+  const open = async (profile: TerminalProfile, cwd: string, prompt?: string, name?: string): Promise<string | null> => {
+    let opened: string | null = null
     await attempt(async () => {
       const id = await api.terminal.open(profile, cwd, 100, 24, prompt)
       // A shell in an SFTP folder runs on the server (main starts ssh there).
       const sftp = profile === 'shell' ? remoteMountOf(cwd)?.connection : undefined
-      const title = sftp?.type === 'sftp' ? `SSH · ${sftp.username}@${sftp.host} · ${folderLabel(cwd)}` : `${PROFILE_NAMES[profile]()} · ${folderLabel(cwd)}`
+      const title = sftp?.type === 'sftp' ? `SSH · ${sftp.username}@${sftp.host} · ${folderLabel(cwd)}` : `${PROFILE_NAMES[profile]()} · ${name ?? folderLabel(cwd)}`
       add({ id, profile, cwd, title, exitCode: null })
+      opened = id
     })
+    return opened
   }
 
   const resume = (s: AgentSession): Promise<boolean> =>
@@ -108,6 +112,7 @@ export function useConsoleSessions(options: { reveal(): void; showError(err: unk
   const close = (id: string): void => {
     api.terminal.close(id)
     forgetConsole(id)
+    forgetHost(id)
     setSessions((list) => {
       const rest = list.filter((s) => s.id !== id)
       setActiveSession((active) => (active === id ? (rest.at(-1)?.id ?? null) : active))

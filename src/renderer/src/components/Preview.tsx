@@ -12,6 +12,7 @@ import { keys } from '../lib/keys'
 import { cssColorToHex, loadMonaco, luminance, type MonacoApi } from '../lib/monaco'
 import { AudioPlayer } from './AudioPlayer'
 import { onLookChange } from '@renderer/lib/look'
+import { devTokenRules, loadDevTokenRules, textMateLanguage } from '@renderer/lib/textmate'
 import { Icon } from './Icon'
 import { hasMediaInfo, MediaInfo } from './MediaInfo'
 import { useBlame, useChangeBars, useDiffView, useGitBase } from './previewGit'
@@ -38,10 +39,12 @@ interface Props {
   onEdit?(): void
   /** Selects the next song in the folder when one ends. */
   onNext?(): void
+  /** Text files: the line to scroll to and mark (Dev mode's code graph opens a function where it starts). */
+  line?: number
 }
 
 /** Header with the file's name and details, and the viewer that fits its type. */
-export function Preview({ entry, size, theme, mode, readOnly = false, onError, onEdit, onNext }: Props): React.JSX.Element {
+export function Preview({ entry, size, theme, mode, readOnly = false, onError, onEdit, onNext, line }: Props): React.JSX.Element {
   // Arrowing through a folder should not start a dozen loads – the pane waits for the selection to settle.
   const shown = useSettled(entry, mode === 'pane' ? 140 : 0)
   if (!shown) return <div className={`preview ${mode}`}><p className="preview-note center">{t('preview.empty')}</p></div>
@@ -61,7 +64,7 @@ export function Preview({ entry, size, theme, mode, readOnly = false, onError, o
           </div>
         </div>
       )}
-      <Viewer key={shown.path} entry={shown} theme={theme} mode={mode} readOnly={readOnly} onError={onError} onEdit={onEdit} onNext={onNext} />
+      <Viewer key={shown.path} entry={shown} theme={theme} mode={mode} readOnly={readOnly} onError={onError} onEdit={onEdit} onNext={onNext} line={line} />
       {mode === 'pane' && hasMediaInfo(shown) && <MediaInfo key={`${shown.path}|${shown.modified}`} entry={shown} readOnly={readOnly} onError={onError} />}
     </div>
   )
@@ -77,7 +80,7 @@ function useSettled<T>(value: T, delay: number): T {
   return delay === 0 ? value : settled
 }
 
-function Viewer({ entry, theme, mode, readOnly, onError, onEdit, onNext }: Pick<Props, 'theme' | 'mode' | 'onError' | 'onEdit' | 'onNext'> & { entry: FileEntry; readOnly: boolean }): React.JSX.Element {
+function Viewer({ entry, theme, mode, readOnly, onError, onEdit, onNext, line }: Pick<Props, 'theme' | 'mode' | 'onError' | 'onEdit' | 'onNext' | 'line'> & { entry: FileEntry; readOnly: boolean }): React.JSX.Element {
   // Remount viewers when the file changes on disk (an agent rewrote it); the text editor syncs itself.
   const stamp = `${entry.modified}|${entry.size}`
   const [kind, setKind] = useState<PreviewKind | 'none' | null>(() => (entry.isDir ? 'none' : null))
@@ -112,7 +115,7 @@ function Viewer({ entry, theme, mode, readOnly, onError, onEdit, onNext }: Pick<
     case 'audio':
       return <AudioPlayer key={stamp} entry={entry} onNext={onNext} />
     case 'text':
-      return <TextView entry={entry} language={language} theme={theme} mode={mode} readOnly={readOnly} onError={onError} />
+      return <TextView entry={entry} language={language} theme={theme} mode={mode} readOnly={readOnly} onError={onError} line={line} />
     case 'docx':
       return <DocxView key={stamp} entry={entry} />
     case 'sheet':
@@ -402,8 +405,9 @@ function TextView(props: {
   mode: Props['mode']
   readOnly: boolean
   onError(err: unknown): void
+  line?: number
 }): React.JSX.Element {
-  const { entry, language, theme, mode } = props
+  const { entry, language, theme, mode, line } = props
   const host = useRef<HTMLDivElement>(null)
   const editorRef = useRef<Editor | null>(null)
   const loaded = useRef<Loaded | null>(null)
@@ -462,6 +466,8 @@ function TextView(props: {
     void (async () => {
       try {
         const [monaco, file] = await Promise.all([loadMonaco(), loadText(entry.path, ctrl.signal)])
+        // Dev mode: VS Code's TextMate grammars and Dark+ colours (lib/textmate.ts) instead of Monarch.
+        const textMate = document.documentElement.hasAttribute('data-dev') ? (await Promise.all([textMateLanguage(monaco, entry.name), loadDevTokenRules()]))[0] : null
         if (disposed || !host.current) return
         loaded.current = { ...file, modified: latest.current.props.entry.modified }
         setTruncated(file.truncated)
@@ -469,14 +475,14 @@ function TextView(props: {
         const wrap = language === 'markdown' || language === 'plaintext' || language === 'mdx'
         const editor = monaco.editor.create(host.current, {
           value: file.text,
-          language,
+          language: textMate ?? language,
           readOnly: true,
           domReadOnly: true,
           automaticLayout: true,
           minimap: { enabled: mode === 'overlay' },
           wordWrap: wrap ? 'on' : 'off',
           scrollBeyondLastLine: false,
-          renderLineHighlight: 'none',
+          renderLineHighlight: line ? 'line' : 'none',
           lineNumbersMinChars: 3,
           glyphMargin: false,
           stickyScroll: { enabled: false },
@@ -514,6 +520,13 @@ function TextView(props: {
     }
     // entry.path, not entry: a new listing object for the same file must not recreate the editor.
   }, [entry.path, language, theme, mode])
+
+  // The asked-for line: scrolled to the middle with the cursor on it (the line highlight marks it).
+  useEffect(() => {
+    if (!editor || !line) return
+    editor.setPosition({ lineNumber: line, column: 1 })
+    editor.revealLineInCenter(line)
+  }, [editor, line])
 
   useEffect(() => {
     editorRef.current?.updateOptions({ readOnly: !editing, domReadOnly: !editing })
@@ -647,11 +660,13 @@ export function editorTheme(monaco: MonacoApi, el: HTMLElement, theme: ThemeId):
   const fg = cssColorToHex(getComputedStyle(el).color)
   const dark = luminance(own ?? backdrop(el, theme)) < 0.35
   // Development mode restyles the page without changing the theme, so it needs a theme of its own.
-  const name = `afinder-${theme}${document.documentElement.hasAttribute('data-dev') ? '-dev' : ''}`
+  const dev = document.documentElement.hasAttribute('data-dev')
+  const name = `afinder-${theme}${dev ? '-dev' : ''}`
   monaco.editor.defineTheme(name, {
     base: dark ? 'vs-dark' : 'vs',
     inherit: true,
-    rules: [],
+    // Dev mode's TextMate tokens are scope names; Dark+ colours them (the dev look is always dark).
+    rules: dev ? devTokenRules() : [],
     colors: {
       'editor.background': bg,
       ...(fg ? { 'editor.foreground': fg } : {}),

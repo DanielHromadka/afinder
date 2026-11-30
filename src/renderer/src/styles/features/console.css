@@ -401,7 +401,15 @@
   padding: 4px 0 0 6px;
 }
 
-.xterm-host.hidden {
+/* Each session's terminal lives in a host element moved between slots (lib/sessionHosts.ts). */
+.session-slot,
+.session-host {
+  position: absolute;
+  inset: 0;
+}
+
+.session-slot.hidden,
+.session-parking {
   display: none;
 }
 
