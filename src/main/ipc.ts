@@ -36,6 +36,7 @@ import * as codeGraph from './services/codeGraph'
 import * as devChecks from './services/devChecks'
 import * as devBrowser from './services/devBrowser'
 import * as devCi from './services/devCi'
+import * as devDebugger from './services/devDebugger'
 import * as projectRunner from './services/projectRunner'
 import * as system from './services/system'
 import * as preview from './services/preview'
@@ -169,6 +170,13 @@ export function registerIpc(deps: {
   handle(IPC.browserCapture, (e, project: unknown, rect: unknown) => devBrowser.capture(e.sender, project, rect))
   handle(IPC.browserExternal, (_e, url: unknown) => devBrowser.openExternal(url))
   handle(IPC.ciStatus, (_e, root: unknown) => devCi.status(root))
+  handle(IPC.debugStart, (e, root: unknown, program: unknown, breakpoints: unknown) => devDebugger.start(e.sender, root, program, breakpoints))
+  handle(IPC.debugCommand, (_e, id: unknown, command: unknown) => devDebugger.command(id, command))
+  handle(IPC.debugBreakpoints, (_e, id: unknown, file: unknown, lines: unknown) => devDebugger.setBreakpoints(id, file, lines))
+  handle(IPC.debugScopes, (_e, id: unknown, frame: unknown) => devDebugger.scopes(id, frame))
+  handle(IPC.debugProperties, (_e, id: unknown, objectId: unknown) => devDebugger.properties(id, objectId))
+  handle(IPC.debugEvaluate, (_e, id: unknown, frame: unknown, expression: unknown) => devDebugger.evaluate(id, frame, expression))
+  ipcMain.on(IPC.debugStop, (_e, id: unknown) => devDebugger.stop(id))
   handle(IPC.ciLog, (_e, root: unknown, id: unknown) => devCi.failedLog(root, id))
   handle(IPC.ciRerun, (_e, root: unknown, id: unknown) => devCi.rerun(root, id))
   // Only GitHub pages of runs leave the app.

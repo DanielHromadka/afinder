@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { t } from '@shared/i18n'
 import type { GitState, GitStatus } from '@shared/git'
+import { DEBUGGABLE } from '@shared/devDebug'
 import { joinPath, relativeTo } from '@shared/paths'
 import type { FileEntry, ThemeId } from '@shared/types'
 import { Icon } from '../Icon'
@@ -24,6 +25,8 @@ export interface OpenRequest {
 interface Props {
   root: string
   open: OpenRequest | null
+  /** Debugs a JS/TS file (Dev mode's debugger). */
+  onDebug(path: string): void
   git: GitStatus | null
   theme: string
   showError(err: unknown): void
@@ -158,6 +161,11 @@ export function DevExplorer(p: Props): React.JSX.Element {
               {relativeTo(file.path, p.root)}
               {line ? `:${line}` : ''}
             </span>
+            {DEBUGGABLE.test(file.name) && (
+              <button className="dv-icon-btn" title={t('devDebug.debugFile')} onClick={() => p.onDebug(file.path)}>
+                🐞
+              </button>
+            )}
             <button className="dv-icon-btn" title={t('dev.closeFile')} onClick={() => setFile(null)}>
               ✕
             </button>

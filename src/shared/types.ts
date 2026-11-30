@@ -11,6 +11,7 @@ import type { DoomStatus } from './doom'
 import type { AssistantApplied, AssistantApply, AssistantPlan, AssistantRequest, AssistantStatus } from './fileAssistant'
 import type { CodeGraph } from './codeGraph'
 import type { CiStatus } from './devCi'
+import type { Breakpoint, DebugCommand, DebugEvent, DebugScope, DebugVariable } from './devDebug'
 import type { ExplainRequest } from './codeExplain'
 import type { ChecksSupport, Problem, TestReport } from './devChecks'
 import type { CommitDetails, DiffSource, FileDiff, GitAction, GitBlame, GitFile, GitStatus, GraphCommit, RepoState } from './git'
@@ -199,6 +200,20 @@ export interface AfinderApi {
     rerun(root: string, runId: number): Promise<void>
     /** Opens a run on github.com in the system browser. */
     open(url: string): Promise<void>
+  }
+  /** Dev mode's debugger: a project's JS/TS file under `node --inspect-brk`, driven over the DevTools protocol. */
+  debug: {
+    /** Starts the program with the breakpoints set; resolves with the session id. */
+    start(root: string, program: string, breakpoints: Breakpoint[]): Promise<string>
+    command(id: string, command: DebugCommand): Promise<void>
+    /** Replaces one file's breakpoints in the running session. */
+    setBreakpoints(id: string, file: string, lines: number[]): Promise<void>
+    scopes(id: string, frame: number): Promise<DebugScope[]>
+    properties(id: string, objectId: string): Promise<DebugVariable[]>
+    /** In the paused frame, or globally (frame null). */
+    evaluate(id: string, frame: number | null, expression: string): Promise<DebugVariable>
+    stop(id: string): void
+    onEvent(cb: (event: DebugEvent) => void): () => void
   }
   /** Looks for a newer version now and tells the user the result in a dialog. */
   checkForUpdates(): Promise<void>

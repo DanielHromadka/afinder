@@ -25,6 +25,7 @@ fs.writeFileSync(path.join(project, 'util.js'), `const unused = 1\nexport const 
 fs.writeFileSync(path.join(project, 'eslint.config.mjs'), `export default [{ ignores: ['**/*.ts', '**/*.tsx', 'node_modules/**'] }, { files: ['**/*.js'], rules: { 'no-unused-vars': 'error' } }]\n`)
 fs.writeFileSync(path.join(project, 'tsconfig.json'), JSON.stringify({ compilerOptions: { baseUrl: '.', paths: { '@lib/*': ['src/lib/*'] }, strict: true, noEmit: true, jsx: 'preserve', module: 'esnext', moduleResolution: 'bundler', target: 'es2022', types: [] }, include: ['src'] }))
 
+fs.writeFileSync(path.join(project, 'src', 'run.ts'), `function withVat(net: number): number {\n  const gross = net * 1.21\n  return Math.round(gross * 100) / 100\n}\nconst items: number[] = [100, 0.1]\nlet total = 0\nfor (const n of items) total += withVat(n)\nconsole.log('total', total)\n`)
 // A repository with one committed state and one change an "agent" made since, for the review.
 const git = (...args) => require('node:child_process').execFileSync('git', args, { cwd: project, encoding: 'utf8' })
 fs.writeFileSync(path.join(project, '.gitignore'), 'node_modules\n')
@@ -103,6 +104,7 @@ app.whenReady().then(async () => {
       fs.mkdirSync(process.env.AFINDER_SMOKE_ARTIFACTS, { recursive: true })
       fs.writeFileSync(path.join(process.env.AFINDER_SMOKE_ARTIFACTS, `dev-${name}.png`), (await win.webContents.capturePage()).toPNG())
     }
+    win.webContents.on('console-message', (e) => { if (e.level === 'error') console.error('Renderer:', String(e.message).slice(0, 600)) })
     win.setSize(1440, 900)
     await sleep(300)
 
@@ -133,7 +135,7 @@ app.whenReady().then(async () => {
 
     // Double-click opens the source at the line, highlighted by the TextMate grammar.
     await js(`[...document.querySelectorAll('.dv-node')].find(n => n.textContent.includes('Cart.total')).dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))`)
-    await until(() => js(`(document.querySelector('.dv-file-head')?.textContent ?? '').includes('cart.ts:5')`), 'Source did not open at the line')
+    await until(() => js(`(document.querySelector('.dv-explorer .dv-file-head')?.textContent ?? '').includes('cart.ts:5')`), 'Source did not open at the line')
     await until(() => js(`!!document.querySelector('.dv-file .monaco-editor .view-line')`), 'Editor did not render', 30000)
     // TextMate tokens get many distinct colours (Monarch would give TypeScript only a few).
     const colours = await until(async () => {
@@ -202,6 +204,34 @@ app.whenReady().then(async () => {
     await js(`document.querySelector('.dv-review-commit .dv-btn').click()`)
     await until(() => git('log', '-1', '--format=%s').trim() === 'Add the VAT rate', 'Commit did not happen')
 
+    // Debugger: a breakpoint clicked into the margin of a TS file stops the real program there, with its variables,
+    // a watch, a step (F10), and the output once it runs to the end.
+    await js(`[...document.querySelectorAll('.dv-center-head .dv-segment button')].find(b => b.textContent.includes('Debugger')).click()`)
+    await js(`(() => { const i = document.querySelector('.dv-debug .dv-url input'); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(i, 'src/run.ts'); i.dispatchEvent(new Event('input', { bubbles: true })) })()`)
+    const lineNo = await until(() => js(`(() => { const n = [...document.querySelectorAll('.dv-debug-editor .line-numbers')].find(e => e.textContent.trim() === '3'); if (!n) return null; const r = n.getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) } })()`), 'Program not shown in the debugger editor', 30000)
+    win.webContents.sendInputEvent({ type: 'mouseDown', x: lineNo.x, y: lineNo.y, button: 'left', clickCount: 1 })
+    win.webContents.sendInputEvent({ type: 'mouseUp', x: lineNo.x, y: lineNo.y, button: 'left', clickCount: 1 })
+    await until(() => js(`document.querySelector('.dv-debug-side')?.textContent.includes('src/run.ts:3')`), 'Breakpoint not set by the margin click')
+    await sleep(1000)
+    await js(`[...document.querySelectorAll('.dv-debug .dv-btn')].find(b => b.textContent.includes('Start debugging')).click()`)
+    await until(() => js(`document.querySelector('.dv-debug-state')?.classList.contains('paused')`), 'Program did not stop at the breakpoint', 30000)
+    assert.ok(await js(`document.querySelector('.dv-frame.current')?.textContent.includes('withVat')`), 'Paused frame is not withVat')
+    await until(() => js(`[...document.querySelectorAll('.dv-var')].some(v => v.textContent.replace(/\\s/g, '') === 'gross121')`), 'Variables do not show gross = 121')
+    assert.ok(await js(`[...document.querySelectorAll('.dv-var')].some(v => v.textContent.replace(/\\s/g, '') === 'net100')`), 'net = 100 missing')
+    assert.ok(await js(`!!document.querySelector('.dv-debug-editor .dv-paused-line')`), 'Paused line not marked')
+    await js(`(() => { const i = document.querySelector('.dv-watch-input'); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(i, 'gross * 2'); i.dispatchEvent(new Event('input', { bubbles: true })); i.form.requestSubmit() })()`)
+    await until(() => js(`[...document.querySelectorAll('.dv-var')].some(v => v.querySelector('.dv-var-name')?.textContent === 'gross * 2' && v.querySelector('.dv-var-value')?.textContent === '242')`), 'Watch did not evaluate')
+    await sleep(300)
+    await shot('7c-debugger')
+    win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'F10' })
+    await until(() => js(`document.querySelector('.dv-debug-state')?.classList.contains('paused')`), 'Step over did not pause again', 15000)
+    for (let i = 0; i < 6 && !(await js(`document.querySelector('.dv-debug-state')?.classList.contains('idle')`)); i++) {
+      await js(`[...document.querySelectorAll('.dv-debug .dv-btn')].find(b => b.textContent.includes('Continue'))?.click()`)
+      await sleep(400)
+    }
+    await until(() => js(`(document.querySelector('.dv-debug-output pre')?.textContent ?? '').includes('total 121.12')`), 'Program output missing', 20000)
+    await until(() => js(`(document.querySelector('.dv-debug-output pre')?.textContent ?? '').includes('The program ended (code 0)')`), 'Program did not end', 20000)
+
     // CI: the sidebar flags the failed release, the CI view shows deployments, the failed log and reruns it.
     await until(() => js(`!!document.querySelector('.dv-project-head .dv-ci-icon.failure')`), 'Sidebar shows no CI failure', 30000)
     await js(`[...document.querySelectorAll('.dv-center-head .dv-segment button')].find(b => b.textContent.startsWith('CI')).click()`)
@@ -220,8 +250,8 @@ app.whenReady().then(async () => {
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
     const port = server.address().port
     await js(`[...document.querySelectorAll('.dv-center-head .dv-segment button')].find(b => b.textContent.includes('Browser')).click()`)
-    await until(() => js(`!!document.querySelector('.dv-url input')`), 'Browser view missing')
-    await js(`(() => { const i = document.querySelector('.dv-url input'); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(i, '${port}'); i.dispatchEvent(new Event('input', { bubbles: true })); i.form.requestSubmit() })()`)
+    await until(() => js(`!!document.querySelector('.dv-browser .dv-url input')`), 'Browser view missing')
+    await js(`(() => { const i = document.querySelector('.dv-browser .dv-url input'); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(i, '${port}'); i.dispatchEvent(new Event('input', { bubbles: true })); i.form.requestSubmit() })()`)
     await until(() => js(`document.querySelector('.dv-browser-frame iframe')?.src === 'http://localhost:${port}/'`), 'Frame did not open the dev server')
     await sleep(800)
     await js(`[...document.querySelectorAll('.dv-browser .dv-btn')].find(b => b.textContent.includes('Screenshot for agent')).click()`)
@@ -235,7 +265,7 @@ app.whenReady().then(async () => {
     await shot('8-browser')
     await js(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`)
     // Anything but a local server is refused.
-    await js(`(() => { const i = document.querySelector('.dv-url input'); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(i, 'https://example.com'); i.dispatchEvent(new Event('input', { bubbles: true })); i.form.requestSubmit() })()`)
+    await js(`(() => { const i = document.querySelector('.dv-browser .dv-url input'); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(i, 'https://example.com'); i.dispatchEvent(new Event('input', { bubbles: true })); i.form.requestSubmit() })()`)
     await until(() => js(`!!document.querySelector('.error-dialog, [role="alertdialog"]')`), 'A remote address was not refused')
     assert.equal(await js(`document.querySelector('.dv-browser-frame iframe').src`), `http://localhost:${port}/`)
     server.close()

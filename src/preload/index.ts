@@ -16,6 +16,7 @@ import {
   type ToolsProgress,
   type TransferProgress
 } from '@shared/types'
+import type { DebugEvent } from '@shared/devDebug'
 import type { DockerStreamEvent } from '@shared/docker'
 import type { InvokeArgs, InvokeChannel, InvokeResult } from '@shared/ipcContract'
 
@@ -150,6 +151,16 @@ const api: AfinderApi = {
     failedLog: (root, runId) => call(IPC.ciLog, root, runId),
     rerun: (root, runId) => call(IPC.ciRerun, root, runId),
     open: (url) => call(IPC.ciOpen, url)
+  },
+  debug: {
+    start: (root, program, breakpoints) => call(IPC.debugStart, root, program, breakpoints),
+    command: (id, command) => call(IPC.debugCommand, id, command),
+    setBreakpoints: (id, file, lines) => call(IPC.debugBreakpoints, id, file, lines),
+    scopes: (id, frame) => call(IPC.debugScopes, id, frame),
+    properties: (id, objectId) => call(IPC.debugProperties, id, objectId),
+    evaluate: (id, frame, expression) => call(IPC.debugEvaluate, id, frame, expression),
+    stop: (id) => ipcRenderer.send(IPC.debugStop, id),
+    onEvent: (cb) => subscribe<DebugEvent>(IPC.debugEvent, cb)
   },
   checkForUpdates: () => call(IPC.checkForUpdates),
   releaseNotes: { list: () => call(IPC.releaseNotes), pending: () => call(IPC.releaseNotesPending) },

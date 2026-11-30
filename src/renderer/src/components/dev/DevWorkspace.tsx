@@ -13,6 +13,7 @@ import { PROFILE_BADGE, SessionSlot, useStatuses, type ConsoleSession } from '..
 import { DevBrowser, emptyBrowser, type BrowserState } from './DevBrowser'
 import { DevChecks, emptyChecks, type ChecksState } from './DevChecks'
 import { DevCi, RUN_ICON } from './DevCi'
+import { DevDebugger } from './DevDebugger'
 import { DevCodeGraph } from './DevCodeGraph'
 import { DevExplorer, type OpenRequest } from './DevExplorer'
 import { DevReview } from './DevReview'
@@ -77,7 +78,8 @@ export function DevWorkspace(p: Props): React.JSX.Element {
   const [maximized, setMaximized] = useState<string | null>(null)
   const [explorer, setExplorer] = useState(true)
   const [git, setGit] = useState<Record<string, GitStatus | null>>({})
-  const [view, setView] = useState<'agents' | 'review' | 'browser' | 'graph' | 'checks' | 'ci' | 'tasks'>('agents')
+  const [view, setView] = useState<'agents' | 'review' | 'browser' | 'graph' | 'checks' | 'debug' | 'ci' | 'tasks'>('agents')
+  const [debugRequest, setDebugRequest] = useState<{ path: string; seq: number } | null>(null)
   const [ci, setCi] = useState<Record<string, { status: CiStatus | null; error: string | null; loading: boolean }>>({})
   const [browsers, setBrowsers] = useState<Record<string, BrowserState>>({})
   /** Checks by project, kept while Dev mode is open. */
@@ -364,6 +366,9 @@ export function DevWorkspace(p: Props): React.JSX.Element {
               <button role="tab" aria-selected={view === 'browser'} className={view === 'browser' ? 'on' : ''} onClick={() => setView('browser')}>
                 {t('dev.view.browser')}
               </button>
+              <button role="tab" aria-selected={view === 'debug'} className={view === 'debug' ? 'on' : ''} onClick={() => setView('debug')}>
+                {t('dev.view.debug')}
+              </button>
               <button role="tab" aria-selected={view === 'ci'} className={view === 'ci' ? 'on' : ''} onClick={() => setView('ci')}>
                 {t('dev.view.ci')}
                 {activeCiState && activeCiState !== 'success' && <span className={`dv-ci-icon ${activeCiState}`}>{RUN_ICON[activeCiState]}</span>}
@@ -401,6 +406,12 @@ export function DevWorkspace(p: Props): React.JSX.Element {
             onAnalyse={() => analyse(p.active)}
             onOpen={openSource}
           />
+        )}
+        {/* Mounted while the project is shown, so a running program keeps its state across views. */}
+        {p.active !== OTHER && (
+          <div className="dv-view-host" hidden={view !== 'debug'}>
+            <DevDebugger key={p.active} root={p.active} visible={view === 'debug'} request={debugRequest} theme={p.theme} showError={p.showError} />
+          </div>
         )}
         {view === 'ci' && p.active !== OTHER && (
           <DevCi
@@ -565,7 +576,18 @@ export function DevWorkspace(p: Props): React.JSX.Element {
         </div>
       </main>
 
-      {explorer && p.active !== OTHER && <DevExplorer key={p.active} root={p.active} git={activeGit ?? null} theme={p.theme} showError={p.showError} open={open} />}
+      {explorer && p.active !== OTHER && <DevExplorer
+          key={p.active}
+          root={p.active}
+          git={activeGit ?? null}
+          theme={p.theme}
+          showError={p.showError}
+          open={open}
+          onDebug={(path) => {
+            setDebugRequest({ path, seq: Date.now() })
+            setView('debug')
+          }}
+        />}
 
       <footer className="dv-status">
         <span>{t('dev.summary.projects', { count: p.projects.length })}</span>
