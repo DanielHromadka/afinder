@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { t } from '@shared/i18n'
 import { compactTokens, shortModel, type SessionStatus } from '@shared/consoleStatus'
 import type { CodeGraph } from '@shared/codeGraph'
+import { overall, type CiStatus } from '@shared/devCi'
 import type { DevTask } from '@shared/devTasks'
 import type { GitStatus } from '@shared/git'
 import { baseName, isInside, joinPath, pathKey } from '@shared/paths'
@@ -11,6 +12,7 @@ import type { MenuItem, MenuState } from '../ContextMenu'
 import { PROFILE_BADGE, SessionSlot, useStatuses, type ConsoleSession } from '../ConsolePanel'
 import { DevBrowser, emptyBrowser, type BrowserState } from './DevBrowser'
 import { DevChecks, emptyChecks, type ChecksState } from './DevChecks'
+import { DevCi, RUN_ICON } from './DevCi'
 import { DevCodeGraph } from './DevCodeGraph'
 import { DevExplorer, type OpenRequest } from './DevExplorer'
 import { DevReview } from './DevReview'
@@ -27,6 +29,10 @@ const api = window.api
 const OTHER = ''
 /** Git status of every project is re-read this often, so the sidebar follows the agents' work. */
 const GIT_POLL_MS = 8000
+/** GitHub Actions of every project, through gh: often enough to see a run finish, rarely enough to be cheap. */
+const CI_POLL_MS = 60_000
+/** While a run of the shown project is running. */
+const CI_POLL_RUNNING_MS = 15_000
 
 interface Props {
   projects: string[]
@@ -71,7 +77,8 @@ export function DevWorkspace(p: Props): React.JSX.Element {
   const [maximized, setMaximized] = useState<string | null>(null)
   const [explorer, setExplorer] = useState(true)
   const [git, setGit] = useState<Record<string, GitStatus | null>>({})
-  const [view, setView] = useState<'agents' | 'review' | 'browser' | 'graph' | 'checks' | 'tasks'>('agents')
+  const [view, setView] = useState<'agents' | 'review' | 'browser' | 'graph' | 'checks' | 'ci' | 'tasks'>('agents')
+  const [ci, setCi] = useState<Record<string, { status: CiStatus | null; error: string | null; loading: boolean }>>({})
   const [browsers, setBrowsers] = useState<Record<string, BrowserState>>({})
   /** Checks by project, kept while Dev mode is open. */
   const [checks, setChecks] = useState<Record<string, ChecksState>>({})
@@ -110,6 +117,38 @@ export function DevWorkspace(p: Props): React.JSX.Element {
       clearInterval(timer)
     }
   }, [projectsKey])
+
+  // CI of every project: one gh call pair each, one project after another.
+  const readCi = (path: string): Promise<void> => {
+    setCi((c) => ({ ...c, [path]: { status: c[path]?.status ?? null, error: null, loading: true } }))
+    return api.ci.status(path).then(
+      (status) => setCi((c) => ({ ...c, [path]: { status, error: null, loading: false } })),
+      (err: unknown) => setCi((c) => ({ ...c, [path]: { status: c[path]?.status ?? null, error: err instanceof Error ? err.message : String(err), loading: false } }))
+    )
+  }
+  useEffect(() => {
+    let alive = true
+    const projects = projectsKey ? projectsKey.split('\n') : []
+    const read = async (): Promise<void> => {
+      for (const path of projects) {
+        if (!alive) return
+        await readCi(path)
+      }
+    }
+    void read()
+    const timer = setInterval(() => void read(), CI_POLL_MS)
+    return () => {
+      alive = false
+      clearInterval(timer)
+    }
+  }, [projectsKey])
+  const activeRunning = ci[p.active]?.status?.runs.some((r) => r.state === 'running' || r.state === 'queued') ?? false
+  useEffect(() => {
+    if (!activeRunning || !p.active) return
+    const root = p.active
+    const timer = setInterval(() => void readCi(root), CI_POLL_RUNNING_MS)
+    return () => clearInterval(timer)
+  }, [activeRunning, p.active])
 
   // A maximized tile that went away (closed, other project) gives the grid back.
   const tileKey = tiles.map((s) => s.id).join()
@@ -200,6 +239,7 @@ export function DevWorkspace(p: Props): React.JSX.Element {
     const working = list.filter((s) => statuses[s.id] === 'working').length
     const waiting = list.filter((s) => statuses[s.id] === 'waiting' || attention.has(s.id)).length
     const open = !collapsed.has(path)
+    const ciState = overall(ci[path]?.status?.runs ?? [], status?.branch)
     return (
       <div key={path} className={`dv-project${path === p.active ? ' current' : ''}`}>
         <div
@@ -226,6 +266,11 @@ export function DevWorkspace(p: Props): React.JSX.Element {
               </div>
             )}
           </div>
+          {ciState && (
+            <span className={`dv-ci-icon ${ciState}`} title={t('devCi.sidebar', { state: t(`devCi.state.${ciState}`) })}>
+              {RUN_ICON[ciState]}
+            </span>
+          )}
           {working > 0 && (
             <span className="dv-pill working" title={t('console.summary.working')}>
               {working}
@@ -268,6 +313,7 @@ export function DevWorkspace(p: Props): React.JSX.Element {
 
   const activeName = p.active === OTHER ? t('dev.otherSessions') : baseName(p.active) || p.active
   const activeGit = p.active ? git[p.active] : null
+  const activeCiState = overall(ci[p.active]?.status?.runs ?? [], activeGit?.branch)
   const changeCount = activeGit ? Object.values(activeGit.files).filter((state) => state !== 'ignored').length : 0
 
   return (
@@ -318,6 +364,10 @@ export function DevWorkspace(p: Props): React.JSX.Element {
               <button role="tab" aria-selected={view === 'browser'} className={view === 'browser' ? 'on' : ''} onClick={() => setView('browser')}>
                 {t('dev.view.browser')}
               </button>
+              <button role="tab" aria-selected={view === 'ci'} className={view === 'ci' ? 'on' : ''} onClick={() => setView('ci')}>
+                {t('dev.view.ci')}
+                {activeCiState && activeCiState !== 'success' && <span className={`dv-ci-icon ${activeCiState}`}>{RUN_ICON[activeCiState]}</span>}
+              </button>
               <button role="tab" aria-selected={view === 'graph'} className={view === 'graph' ? 'on' : ''} onClick={() => setView('graph')}>
                 {t('dev.view.graph')}
               </button>
@@ -350,6 +400,22 @@ export function DevWorkspace(p: Props): React.JSX.Element {
             error={graphState?.error ?? null}
             onAnalyse={() => analyse(p.active)}
             onOpen={openSource}
+          />
+        )}
+        {view === 'ci' && p.active !== OTHER && (
+          <DevCi
+            key={p.active}
+            root={p.active}
+            branch={activeGit?.branch ?? null}
+            status={ci[p.active]?.status}
+            error={ci[p.active]?.error ?? null}
+            loading={ci[p.active]?.loading ?? false}
+            onRefresh={() => void readCi(p.active)}
+            onAgent={(prompt, title) => {
+              p.onStartAgent(p.active, prompt, title)
+              setView('agents')
+            }}
+            showError={p.showError}
           />
         )}
         {view === 'review' && p.active !== OTHER && (

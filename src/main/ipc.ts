@@ -35,6 +35,7 @@ import * as git from './services/git'
 import * as codeGraph from './services/codeGraph'
 import * as devChecks from './services/devChecks'
 import * as devBrowser from './services/devBrowser'
+import * as devCi from './services/devCi'
 import * as projectRunner from './services/projectRunner'
 import * as system from './services/system'
 import * as preview from './services/preview'
@@ -167,6 +168,14 @@ export function registerIpc(deps: {
   handle(IPC.browserPorts, () => devBrowser.ports())
   handle(IPC.browserCapture, (e, project: unknown, rect: unknown) => devBrowser.capture(e.sender, project, rect))
   handle(IPC.browserExternal, (_e, url: unknown) => devBrowser.openExternal(url))
+  handle(IPC.ciStatus, (_e, root: unknown) => devCi.status(root))
+  handle(IPC.ciLog, (_e, root: unknown, id: unknown) => devCi.failedLog(root, id))
+  handle(IPC.ciRerun, (_e, root: unknown, id: unknown) => devCi.rerun(root, id))
+  // Only GitHub pages of runs leave the app.
+  handle(IPC.ciOpen, async (_e, url: unknown) => {
+    if (typeof url !== 'string' || !/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/actions\//.test(url)) throw new Error('Not a GitHub Actions address.')
+    await shell.openExternal(url)
+  })
   handle(IPC.checkForUpdates, () => checkForUpdates(true))
   handle(IPC.releaseNotes, () => releaseNotes.list())
   handle(IPC.releaseNotesPending, () => releaseNotes.pending())

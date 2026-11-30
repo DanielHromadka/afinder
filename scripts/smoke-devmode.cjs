@@ -41,6 +41,26 @@ const fakeClaude = path.join(directory, 'fake-claude.sh')
 fs.writeFileSync(fakeClaude, `#!/bin/sh\ncat > '${promptFile}'\nprintf '%s\\n' '{"type":"result","is_error":false,"result":"**What it is**\\nA method of \`Cart\` that sums the items.\\n\\n- adds VAT to each"}'\n`, { mode: 0o755 })
 process.env.AFINDER_CLAUDE_CMD = fakeClaude
 
+// A stand-in for the GitHub CLI: a failed release and a passing CI on main, the failed log, and reruns noted.
+const runsFile = path.join(directory, 'runs.json')
+const rerunFile = path.join(directory, 'rerun.txt')
+const ago = (min) => new Date(Date.now() - min * 60_000).toISOString()
+fs.writeFileSync(runsFile, JSON.stringify([
+  { databaseId: 902, workflowName: 'Release', status: 'completed', conclusion: 'failure', headBranch: 'main', headSha: 'a1b2c3d4e5', event: 'push', displayTitle: 'Add the VAT rate', url: 'https://github.com/shop/shop/actions/runs/902', createdAt: ago(5), updatedAt: ago(2) },
+  { databaseId: 901, workflowName: 'CI', status: 'completed', conclusion: 'success', headBranch: 'main', headSha: 'a1b2c3d4e5', event: 'push', displayTitle: 'Add the VAT rate', url: 'https://github.com/shop/shop/actions/runs/901', createdAt: ago(5), updatedAt: ago(3) }
+]))
+const fakeGh = path.join(directory, 'fake-gh.sh')
+fs.writeFileSync(fakeGh, `#!/bin/sh
+case "$1 $2" in
+  "repo view") echo "shop/shop" ;;
+  "run list") cat '${runsFile}' ;;
+  "run view") printf 'build\\tNotarize\\t2026-11-30T12:02:49.4Z Error: HTTP status code: 403. A required agreement is missing\\n' ;;
+  "run rerun") echo "$@" >> '${rerunFile}' ;;
+  *) echo "unknown: $@" >&2; exit 1 ;;
+esac
+`, { mode: 0o755 })
+process.env.AFINDER_GH_CMD = fakeGh
+
 const userData = path.join(directory, 'userData')
 fs.mkdirSync(userData)
 fs.writeFileSync(
@@ -181,6 +201,19 @@ app.whenReady().then(async () => {
     await until(() => js(`!document.querySelector('.dv-review-commit .dv-btn').disabled`), 'Commit stays disabled')
     await js(`document.querySelector('.dv-review-commit .dv-btn').click()`)
     await until(() => git('log', '-1', '--format=%s').trim() === 'Add the VAT rate', 'Commit did not happen')
+
+    // CI: the sidebar flags the failed release, the CI view shows deployments, the failed log and reruns it.
+    await until(() => js(`!!document.querySelector('.dv-project-head .dv-ci-icon.failure')`), 'Sidebar shows no CI failure', 30000)
+    await js(`[...document.querySelectorAll('.dv-center-head .dv-segment button')].find(b => b.textContent.startsWith('CI')).click()`)
+    await until(() => js(`[...document.querySelectorAll('.dv-ci-card')].some(c => c.textContent.includes('Release') && c.classList.contains('failure'))`), 'Deployment card missing')
+    await js(`[...document.querySelectorAll('.dv-ci-card')].find(c => c.textContent.includes('Release')).click()`)
+    await until(() => js(`(document.querySelector('.dv-ci-log')?.textContent ?? '').includes('required agreement is missing')`), 'Failed log missing')
+    assert.ok(!(await js(`document.querySelector('.dv-ci-log').textContent`)).includes('Notarize\t'), 'Log keeps the gh prefixes')
+    assert.equal(await js(`[...document.querySelectorAll('.dv-ci-actions .dv-btn')].find(b => b.textContent.includes('Fix CI with agent')).disabled`), false, 'Fix with agent disabled')
+    await sleep(200)
+    await shot('7b-ci')
+    await js(`[...document.querySelectorAll('.dv-ci-actions .dv-btn')].find(b => b.textContent.includes('Run again')).click()`)
+    await until(() => fs.existsSync(rerunFile) && fs.readFileSync(rerunFile, 'utf8').includes('run rerun 902 --failed'), 'Rerun did not reach gh')
 
     // Browser: a local "dev server" shows in the frame; the screenshot for an agent lands as a PNG in the project.
     const server = require('node:http').createServer((_req, res) => res.end('<!doctype html><body style="background:#2563eb;color:#fff;font:40px sans-serif">Shop dev server</body>'))

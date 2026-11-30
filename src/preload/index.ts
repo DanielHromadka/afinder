@@ -145,6 +145,12 @@ const api: AfinderApi = {
     capture: (project, rect) => call(IPC.browserCapture, project, rect),
     openExternal: (url) => call(IPC.browserExternal, url)
   },
+  ci: {
+    status: (root) => call(IPC.ciStatus, root),
+    failedLog: (root, runId) => call(IPC.ciLog, root, runId),
+    rerun: (root, runId) => call(IPC.ciRerun, root, runId),
+    open: (url) => call(IPC.ciOpen, url)
+  },
   checkForUpdates: () => call(IPC.checkForUpdates),
   releaseNotes: { list: () => call(IPC.releaseNotes), pending: () => call(IPC.releaseNotesPending) },
   defaultApp: {

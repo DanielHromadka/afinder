@@ -10,6 +10,7 @@ import type { ComposeAction, ContainerAction, DockerContainer, DockerDiskUsage, 
 import type { DoomStatus } from './doom'
 import type { AssistantApplied, AssistantApply, AssistantPlan, AssistantRequest, AssistantStatus } from './fileAssistant'
 import type { CodeGraph } from './codeGraph'
+import type { CiStatus } from './devCi'
 import type { ExplainRequest } from './codeExplain'
 import type { ChecksSupport, Problem, TestReport } from './devChecks'
 import type { CommitDetails, DiffSource, FileDiff, GitAction, GitBlame, GitFile, GitStatus, GraphCommit, RepoState } from './git'
@@ -190,6 +191,14 @@ export interface AfinderApi {
     capture(project: string, rect: { x: number; y: number; width: number; height: number }): Promise<string>
     /** Opens a local dev server address in the system browser. */
     openExternal(url: string): Promise<void>
+  }
+  /** Dev mode's CI and deployments: GitHub Actions runs through the GitHub CLI (gh). */
+  ci: {
+    status(root: string): Promise<CiStatus>
+    failedLog(root: string, runId: number): Promise<string>
+    rerun(root: string, runId: number): Promise<void>
+    /** Opens a run on github.com in the system browser. */
+    open(url: string): Promise<void>
   }
   /** Looks for a newer version now and tells the user the result in a dialog. */
   checkForUpdates(): Promise<void>

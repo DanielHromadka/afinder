@@ -26,7 +26,7 @@ const running = new Map<string, ChildProcess>()
 let pathPromise: Promise<string> | null = null
 
 /** PATH as the user's login shell sets it (nvm, Homebrew, Volta …); the app's own on Windows. */
-function loginPath(): Promise<string> {
+export function loginPath(): Promise<string> {
   pathPromise ??= new Promise((resolve) => {
     const fallback = process.env.PATH ?? ''
     if (isWindows) return resolve(fallback)

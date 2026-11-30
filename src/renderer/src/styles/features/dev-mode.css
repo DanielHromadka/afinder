@@ -1987,3 +1987,173 @@ textarea.dv-input {
   color: #fca5a5;
   white-space: pre-wrap;
 }
+
+/* ---- CI and deployments ---- */
+
+.dv-ci {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.dv-ci > .dv-empty {
+  flex: 1;
+}
+
+.dv-ci-cmd {
+  padding: 4px 10px;
+  border-radius: 5px;
+  background: var(--dv-raised);
+  color: var(--dv-text);
+  font-family: 'SF Mono', Menlo, Consolas, monospace;
+}
+
+.dv-ci-icon {
+  flex: none;
+  width: 14px;
+  font-weight: 700;
+  text-align: center;
+}
+
+.dv-ci-icon.success { color: #73c991; }
+.dv-ci-icon.failure { color: #f87171; }
+.dv-ci-icon.running { color: #8ab4ff; animation: dv-pulse 1.2s ease-in-out infinite; }
+.dv-ci-icon.queued,
+.dv-ci-icon.cancelled,
+.dv-ci-icon.skipped,
+.dv-ci-icon.neutral { color: var(--dv-muted); }
+
+@keyframes dv-pulse {
+  50% { opacity: 0.35; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dv-ci-icon.running { animation: none; }
+}
+
+.dv-ci-body {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+}
+
+.dv-ci-main {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  padding-bottom: 12px;
+}
+
+.dv-ci-cards {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 0 10px 6px;
+}
+
+.dv-ci-none {
+  padding: 2px 0 4px;
+}
+
+.dv-ci-card {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 250px;
+  padding: 9px 11px;
+  border: 1px solid var(--dv-line);
+  border-left-width: 3px;
+  border-radius: 7px;
+  background: var(--dv-raised);
+  color: var(--dv-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.dv-ci-card.success { border-left-color: #2f855a; }
+.dv-ci-card.failure { border-left-color: #c53030; }
+.dv-ci-card.running { border-left-color: var(--dv-accent); }
+
+.dv-ci-card:hover,
+.dv-ci-card.current {
+  background: var(--dv-hover);
+}
+
+.dv-ci-card-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.dv-ci-card-text .dv-muted {
+  font-size: 11px;
+}
+
+.dv-ci-workflow {
+  flex: 0 0 120px;
+  font-weight: 600;
+}
+
+.dv-ci-detail {
+  width: 46%;
+  min-width: 320px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-left: 1px solid var(--dv-line);
+  background: var(--dv-side);
+}
+
+.dv-ci-facts {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  flex: none;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--dv-line);
+}
+
+.dv-ci-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.dv-ci-log {
+  flex: 1;
+  margin: 0;
+  overflow: auto;
+  padding: 10px 12px;
+  color: #fca5a5;
+  font-family: 'SF Mono', Menlo, Consolas, monospace;
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+
+/* Seven views: the switch scrolls rather than wrapping its labels or squeezing the project name. */
+.dv-segment > button {
+  white-space: nowrap;
+}
+
+.dv-center-head .dv-segment {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.dv-center-head .dv-center-title {
+  flex: none;
+  max-width: 180px;
+}
+
+.dv-center-head .dv-branch {
+  flex: none;
+  white-space: nowrap;
+}
