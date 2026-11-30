@@ -34,6 +34,7 @@ import * as files from './services/fileSystem'
 import * as git from './services/git'
 import * as codeGraph from './services/codeGraph'
 import * as devChecks from './services/devChecks'
+import * as devBrowser from './services/devBrowser'
 import * as projectRunner from './services/projectRunner'
 import * as system from './services/system'
 import * as preview from './services/preview'
@@ -163,6 +164,9 @@ export function registerIpc(deps: {
   handle(IPC.checksTests, (_e, root: unknown, file: unknown, name: unknown) => devChecks.tests(root, file, name))
   handle(IPC.checksProblems, (_e, root: unknown, kind: unknown) => devChecks.problems(root, kind))
   ipcMain.on(IPC.checksCancel, (_e, root: unknown) => devChecks.cancel(root))
+  handle(IPC.browserPorts, () => devBrowser.ports())
+  handle(IPC.browserCapture, (e, project: unknown, rect: unknown) => devBrowser.capture(e.sender, project, rect))
+  handle(IPC.browserExternal, (_e, url: unknown) => devBrowser.openExternal(url))
   handle(IPC.checkForUpdates, () => checkForUpdates(true))
   handle(IPC.releaseNotes, () => releaseNotes.list())
   handle(IPC.releaseNotesPending, () => releaseNotes.pending())

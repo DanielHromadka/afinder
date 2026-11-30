@@ -180,6 +180,14 @@ export interface AfinderApi {
     problems(root: string, kind: 'typecheck' | 'lint'): Promise<Problem[]>
     cancel(root: string): void
   }
+  /** Dev mode's browser (a localhost iframe): running dev servers, and a screenshot of its area for an agent. */
+  devBrowser: {
+    ports(): Promise<number[]>
+    /** Saves the window area (CSS pixels) as a PNG in <project>/.afinder/screens; resolves to its path. */
+    capture(project: string, rect: { x: number; y: number; width: number; height: number }): Promise<string>
+    /** Opens a local dev server address in the system browser. */
+    openExternal(url: string): Promise<void>
+  }
   /** Looks for a newer version now and tells the user the result in a dialog. */
   checkForUpdates(): Promise<void>
   /** "What's new": notes bundled with this build; `pending` is true once after an update. */

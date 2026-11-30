@@ -139,6 +139,11 @@ const api: AfinderApi = {
     problems: (root, kind) => call(IPC.checksProblems, root, kind),
     cancel: (root) => ipcRenderer.send(IPC.checksCancel, root)
   },
+  devBrowser: {
+    ports: () => call(IPC.browserPorts),
+    capture: (project, rect) => call(IPC.browserCapture, project, rect),
+    openExternal: (url) => call(IPC.browserExternal, url)
+  },
   checkForUpdates: () => call(IPC.checkForUpdates),
   releaseNotes: { list: () => call(IPC.releaseNotes), pending: () => call(IPC.releaseNotesPending) },
   defaultApp: {

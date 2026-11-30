@@ -1827,3 +1827,70 @@ textarea.dv-input {
   flex: 1;
   min-width: 0;
 }
+
+/* ---- browser ---- */
+
+.dv-browser {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.dv-url {
+  flex: 3 1 260px;
+  max-width: 560px;
+}
+
+.dv-url .dv-search {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.dv-chip {
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--dv-line);
+  border-radius: 11px;
+  background: transparent;
+  color: var(--dv-muted);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.dv-chip:hover,
+.dv-chip.on {
+  border-color: var(--dv-accent);
+  color: var(--dv-text);
+}
+
+.dv-browser-note {
+  flex: none;
+  padding: 5px 12px;
+  border-bottom: 1px solid var(--dv-line);
+  color: var(--dv-muted);
+  font-size: 11px;
+}
+
+.dv-browser-note code {
+  color: var(--dv-text);
+}
+
+.dv-browser-frame {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+  background: #fff;
+}
+
+.dv-browser-frame > .dv-empty {
+  flex: 1;
+  background: var(--dv-editor);
+}
+
+.dv-browser-frame iframe {
+  flex: 1;
+  border: 0;
+  background: #fff;
+}

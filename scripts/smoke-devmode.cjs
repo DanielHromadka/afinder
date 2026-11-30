@@ -158,6 +158,31 @@ app.whenReady().then(async () => {
     await js(`document.querySelector('.dv-review-commit .dv-btn').click()`)
     await until(() => git('log', '-1', '--format=%s').trim() === 'Add the VAT rate', 'Commit did not happen')
 
+    // Browser: a local "dev server" shows in the frame; the screenshot for an agent lands as a PNG in the project.
+    const server = require('node:http').createServer((_req, res) => res.end('<!doctype html><body style="background:#2563eb;color:#fff;font:40px sans-serif">Shop dev server</body>'))
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const port = server.address().port
+    await js(`[...document.querySelectorAll('.dv-center-head .dv-segment button')].find(b => b.textContent.includes('Browser')).click()`)
+    await until(() => js(`!!document.querySelector('.dv-url input')`), 'Browser view missing')
+    await js(`(() => { const i = document.querySelector('.dv-url input'); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(i, '${port}'); i.dispatchEvent(new Event('input', { bubbles: true })); i.form.requestSubmit() })()`)
+    await until(() => js(`document.querySelector('.dv-browser-frame iframe')?.src === 'http://localhost:${port}/'`), 'Frame did not open the dev server')
+    await sleep(800)
+    await js(`[...document.querySelectorAll('.dv-browser .dv-btn')].find(b => b.textContent.includes('Screenshot for agent')).click()`)
+    const saved = await until(() => js(`document.querySelector('.dv-browser-note code')?.textContent ?? ''`), 'Screenshot not saved')
+    assert.ok(saved.includes(`${path.sep}.afinder${path.sep}screens${path.sep}`), `Screenshot outside the project: ${saved}`)
+    const png = fs.readFileSync(saved)
+    assert.equal(png.subarray(1, 4).toString(), 'PNG', 'Screenshot is not a PNG')
+    assert.ok(png.length > 2000, 'Screenshot is empty')
+    assert.equal(git('status', '--porcelain', '--', '.afinder').trim(), '', 'Screenshots show up as git changes')
+    await until(() => js(`[...document.querySelectorAll('.context-menu .menu-item')].some(el => el.textContent.includes('New agent with the screenshot'))`), 'Agent menu missing')
+    await shot('8-browser')
+    await js(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`)
+    // Anything but a local server is refused.
+    await js(`(() => { const i = document.querySelector('.dv-url input'); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(i, 'https://example.com'); i.dispatchEvent(new Event('input', { bubbles: true })); i.form.requestSubmit() })()`)
+    await until(() => js(`!!document.querySelector('.error-dialog, [role="alertdialog"]')`), 'A remote address was not refused')
+    assert.equal(await js(`document.querySelector('.dv-browser-frame iframe').src`), `http://localhost:${port}/`)
+    server.close()
+
     // Scheduled tasks: a template fills the structured brief, the preview is the agent's prompt, saving stores it.
     // Nothing is run here: on a developer's machine that would start a real agent.
     await js(`[...document.querySelectorAll('.dv-segment button')].find(b => b.textContent.includes('Tasks')).click()`)

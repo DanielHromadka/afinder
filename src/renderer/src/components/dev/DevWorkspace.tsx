@@ -9,6 +9,7 @@ import type { TerminalProfiles } from '@shared/types'
 import type { DevTaskScheduler } from '../../app/useDevTaskScheduler'
 import type { MenuItem, MenuState } from '../ContextMenu'
 import { PROFILE_BADGE, SessionSlot, useStatuses, type ConsoleSession } from '../ConsolePanel'
+import { DevBrowser, emptyBrowser, type BrowserState } from './DevBrowser'
 import { DevChecks, emptyChecks, type ChecksState } from './DevChecks'
 import { DevCodeGraph } from './DevCodeGraph'
 import { DevExplorer, type OpenRequest } from './DevExplorer'
@@ -70,7 +71,8 @@ export function DevWorkspace(p: Props): React.JSX.Element {
   const [maximized, setMaximized] = useState<string | null>(null)
   const [explorer, setExplorer] = useState(true)
   const [git, setGit] = useState<Record<string, GitStatus | null>>({})
-  const [view, setView] = useState<'agents' | 'review' | 'graph' | 'checks' | 'tasks'>('agents')
+  const [view, setView] = useState<'agents' | 'review' | 'browser' | 'graph' | 'checks' | 'tasks'>('agents')
+  const [browsers, setBrowsers] = useState<Record<string, BrowserState>>({})
   /** Checks by project, kept while Dev mode is open. */
   const [checks, setChecks] = useState<Record<string, ChecksState>>({})
   /** Code graphs by project, kept while Dev mode is open; analysed only on request. */
@@ -313,6 +315,9 @@ export function DevWorkspace(p: Props): React.JSX.Element {
                 {t('dev.view.review')}
                 {changeCount > 0 && <span className="dv-pill">{changeCount}</span>}
               </button>
+              <button role="tab" aria-selected={view === 'browser'} className={view === 'browser' ? 'on' : ''} onClick={() => setView('browser')}>
+                {t('dev.view.browser')}
+              </button>
               <button role="tab" aria-selected={view === 'graph'} className={view === 'graph' ? 'on' : ''} onClick={() => setView('graph')}>
                 {t('dev.view.graph')}
               </button>
@@ -359,6 +364,29 @@ export function DevWorkspace(p: Props): React.JSX.Element {
               p.onStartAgent(p.active, prompt, title)
               setView('agents')
             }}
+            showError={p.showError}
+          />
+        )}
+        {view === 'browser' && p.active !== OTHER && (
+          <DevBrowser
+            key={p.active}
+            root={p.active}
+            state={browsers[p.active] ?? emptyBrowser()}
+            onState={(update) => {
+              const root = p.active
+              setBrowsers((b) => ({ ...b, [root]: update(b[root] ?? emptyBrowser()) }))
+            }}
+            agents={tiles.filter((s) => s.profile !== 'shell' && s.exitCode === null)}
+            onSendToAgent={(id, text) => {
+              api.terminal.write(id, text)
+              setView('agents')
+              p.onFocusSession(id)
+            }}
+            onStartAgent={(prompt, title) => {
+              p.onStartAgent(p.active, prompt, title)
+              setView('agents')
+            }}
+            showMenu={p.showMenu}
             showError={p.showError}
           />
         )}
