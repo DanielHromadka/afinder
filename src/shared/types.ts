@@ -10,6 +10,7 @@ import type { ComposeAction, ContainerAction, DockerContainer, DockerDiskUsage, 
 import type { DoomStatus } from './doom'
 import type { AssistantApplied, AssistantApply, AssistantPlan, AssistantRequest, AssistantStatus } from './fileAssistant'
 import type { CodeGraph } from './codeGraph'
+import type { ChecksSupport, Problem, TestReport } from './devChecks'
 import type { CommitDetails, DiffSource, FileDiff, GitAction, GitBlame, GitFile, GitStatus, GraphCommit, RepoState } from './git'
 import type { FileKind, Listing, Place, ScreenshotMode, ScreenshotResult, SearchBatch, SearchRequest, SheetPreview, SizeUpdate, TailChunk, TailInfo } from './model/files'
 import type { BtcQuote, CompanionStatus, FeedbackDraft, McpStatus, McpView, SystemInfo } from './model/services'
@@ -171,6 +172,14 @@ export interface AfinderApi {
   gitCommit(path: string, hash: string): Promise<CommitDetails>
   /** Dev mode: who calls whom in the folder's JavaScript / TypeScript code (analysed in a worker). */
   codeGraph(root: string): Promise<CodeGraph>
+  /** Dev mode's Checks: the project's tests, type errors and lint problems, run with its own tools. */
+  checks: {
+    support(root: string): Promise<ChecksSupport>
+    /** All tests, one file's, or one test (by its name) of a file. */
+    tests(root: string, file: string | null, name: string | null): Promise<TestReport>
+    problems(root: string, kind: 'typecheck' | 'lint'): Promise<Problem[]>
+    cancel(root: string): void
+  }
   /** Looks for a newer version now and tells the user the result in a dialog. */
   checkForUpdates(): Promise<void>
   /** "What's new": notes bundled with this build; `pending` is true once after an update. */

@@ -33,6 +33,7 @@ import * as vfs from './services/vfs'
 import * as files from './services/fileSystem'
 import * as git from './services/git'
 import * as codeGraph from './services/codeGraph'
+import * as devChecks from './services/devChecks'
 import * as projectRunner from './services/projectRunner'
 import * as system from './services/system'
 import * as preview from './services/preview'
@@ -158,6 +159,10 @@ export function registerIpc(deps: {
   handle(IPC.gitGraph, (_e, p: string, ref: unknown, limit: unknown) => git.graph(p, ref, limit))
   handle(IPC.gitCommit, (_e, p: string, hash: unknown) => git.commitDetails(p, hash))
   handle(IPC.codeGraph, (_e, root: unknown) => codeGraph.analyze(root))
+  handle(IPC.checksSupport, (_e, root: unknown) => devChecks.support(root))
+  handle(IPC.checksTests, (_e, root: unknown, file: unknown, name: unknown) => devChecks.tests(root, file, name))
+  handle(IPC.checksProblems, (_e, root: unknown, kind: unknown) => devChecks.problems(root, kind))
+  ipcMain.on(IPC.checksCancel, (_e, root: unknown) => devChecks.cancel(root))
   handle(IPC.checkForUpdates, () => checkForUpdates(true))
   handle(IPC.releaseNotes, () => releaseNotes.list())
   handle(IPC.releaseNotesPending, () => releaseNotes.pending())

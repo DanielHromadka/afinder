@@ -133,6 +133,12 @@ const api: AfinderApi = {
   gitGraph: (p, ref, limit) => call(IPC.gitGraph, p, ref, limit),
   gitCommit: (p, hash) => call(IPC.gitCommit, p, hash),
   codeGraph: (root) => call(IPC.codeGraph, root),
+  checks: {
+    support: (root) => call(IPC.checksSupport, root),
+    tests: (root, file, name) => call(IPC.checksTests, root, file, name),
+    problems: (root, kind) => call(IPC.checksProblems, root, kind),
+    cancel: (root) => ipcRenderer.send(IPC.checksCancel, root)
+  },
   checkForUpdates: () => call(IPC.checkForUpdates),
   releaseNotes: { list: () => call(IPC.releaseNotes), pending: () => call(IPC.releaseNotesPending) },
   defaultApp: {

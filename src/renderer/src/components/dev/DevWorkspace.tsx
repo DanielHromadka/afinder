@@ -9,6 +9,7 @@ import type { TerminalProfiles } from '@shared/types'
 import type { DevTaskScheduler } from '../../app/useDevTaskScheduler'
 import type { MenuItem, MenuState } from '../ContextMenu'
 import { PROFILE_BADGE, SessionSlot, useStatuses, type ConsoleSession } from '../ConsolePanel'
+import { DevChecks, emptyChecks, type ChecksState } from './DevChecks'
 import { DevCodeGraph } from './DevCodeGraph'
 import { DevExplorer, type OpenRequest } from './DevExplorer'
 import { DevTasks } from './DevTasks'
@@ -48,6 +49,8 @@ interface Props {
   onTasksChange(tasks: DevTask[]): void
   scheduler: DevTaskScheduler
   profiles: TerminalProfiles | null
+  /** Starts an AI agent in the folder with the prompt (Debug with agent). */
+  onStartAgent(cwd: string, prompt: string, title: string): void
   showMenu(menu: MenuState): void
   showError(err: unknown): void
 }
@@ -66,7 +69,9 @@ export function DevWorkspace(p: Props): React.JSX.Element {
   const [maximized, setMaximized] = useState<string | null>(null)
   const [explorer, setExplorer] = useState(true)
   const [git, setGit] = useState<Record<string, GitStatus | null>>({})
-  const [view, setView] = useState<'agents' | 'graph' | 'tasks'>('agents')
+  const [view, setView] = useState<'agents' | 'graph' | 'checks' | 'tasks'>('agents')
+  /** Checks by project, kept while Dev mode is open. */
+  const [checks, setChecks] = useState<Record<string, ChecksState>>({})
   /** Code graphs by project, kept while Dev mode is open; analysed only on request. */
   const [graphs, setGraphs] = useState<Record<string, { graph: CodeGraph | null; loading: boolean; error: string | null }>>({})
   const [open, setOpen] = useState<OpenRequest | null>(null)
@@ -305,6 +310,10 @@ export function DevWorkspace(p: Props): React.JSX.Element {
               <button role="tab" aria-selected={view === 'graph'} className={view === 'graph' ? 'on' : ''} onClick={() => setView('graph')}>
                 {t('dev.view.graph')}
               </button>
+              <button role="tab" aria-selected={view === 'checks'} className={view === 'checks' ? 'on' : ''} onClick={() => setView('checks')}>
+                {t('dev.view.checks')}
+                {(checks[p.active]?.report?.failed ?? 0) > 0 && <span className="dv-pill failed">{checks[p.active]!.report!.failed}</span>}
+              </button>
               <button role="tab" aria-selected={view === 'tasks'} className={view === 'tasks' ? 'on' : ''} onClick={() => setView('tasks')}>
                 {t('dev.view.tasks')}
                 {projectTasks.some((x) => x.enabled) && <span className="dv-pill">{projectTasks.filter((x) => x.enabled).length}</span>}
@@ -330,6 +339,22 @@ export function DevWorkspace(p: Props): React.JSX.Element {
             error={graphState?.error ?? null}
             onAnalyse={() => analyse(p.active)}
             onOpen={openSource}
+          />
+        )}
+        {view === 'checks' && p.active !== OTHER && (
+          <DevChecks
+            key={p.active}
+            root={p.active}
+            state={checks[p.active] ?? emptyChecks()}
+            onState={(update) => {
+              const root = p.active
+              setChecks((c) => ({ ...c, [root]: update(c[root] ?? emptyChecks()) }))
+            }}
+            onOpen={openSource}
+            onDebug={(prompt, title) => {
+              p.onStartAgent(p.active, prompt, title)
+              setView('agents')
+            }}
           />
         )}
         {view === 'tasks' && p.active !== OTHER && (

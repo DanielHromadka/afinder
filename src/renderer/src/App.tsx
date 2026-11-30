@@ -637,6 +637,12 @@ export function App(): React.JSX.Element {
               onTasksChange={(devTasks) => updateSettings({ devTasks })}
               scheduler={scheduler}
               profiles={consoles.profiles}
+              onStartAgent={(cwd, prompt, title) => {
+                // The first installed agent; Claude Code when the check of installed ones has not answered yet.
+                const agent = AGENT_KINDS.find((a) => consoles.profiles?.[a]) ?? (consoles.profiles ? null : 'claude')
+                if (!agent) return showError(new Error(t('devChecks.noAgent')))
+                void consoles.open(agent, cwd, prompt, title)
+              }}
               showMenu={setMenu}
               showError={showError}
             />

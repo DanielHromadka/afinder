@@ -15,6 +15,16 @@ fs.writeFileSync(path.join(project, 'src', 'lib', 'price.ts'), `/** Price with V
 fs.writeFileSync(path.join(project, 'src', 'cart.ts'), `import { withVat } from '@lib/price'\n\nexport class Cart {\n  items: number[] = []\n  total(): number {\n    return this.items.reduce((sum, n) => sum + withVat(n), 0)\n  }\n}\n`)
 fs.writeFileSync(path.join(project, 'src', 'App.tsx'), `import { Cart } from './cart'\n\nexport function Total({ cart }: { cart: Cart }) {\n  return <strong>{cart.total()}</strong>\n}\n\nexport function App() {\n  const cart = new Cart()\n  return <main><Total cart={cart} /></main>\n}\n`)
 
+// Checks: the project's own tools, borrowed from aFinder's node_modules (Vitest, TypeScript, ESLint).
+fs.writeFileSync(path.join(project, 'package.json'), JSON.stringify({ name: 'shop', private: true, type: 'module', devDependencies: { vitest: '*', typescript: '*', eslint: '*' } }))
+fs.symlinkSync(path.join(__dirname, '..', 'node_modules'), path.join(project, 'node_modules'), 'junction')
+fs.writeFileSync(path.join(project, 'src', 'price.test.ts'), `import { describe, expect, it } from 'vitest'\nimport { withVat } from './lib/price'\n\ndescribe('withVat', () => {\n  it('adds VAT', () => {\n    expect(withVat(100)).toBe(121)\n  })\n  it('rounds to cents', () => {\n    expect(withVat(0.1)).toBe(0.13)\n  })\n})\n`)
+fs.writeFileSync(path.join(project, 'src', 'bad.ts'), `export const count: number = 'many'\n`)
+fs.writeFileSync(path.join(project, 'src', 'jsx.d.ts'), `declare namespace JSX { interface IntrinsicElements { [name: string]: unknown } }\n`)
+fs.writeFileSync(path.join(project, 'util.js'), `const unused = 1\nexport const used = 2\n`)
+fs.writeFileSync(path.join(project, 'eslint.config.mjs'), `export default [{ ignores: ['**/*.ts', '**/*.tsx', 'node_modules/**'] }, { files: ['**/*.js'], rules: { 'no-unused-vars': 'error' } }]\n`)
+fs.writeFileSync(path.join(project, 'tsconfig.json'), JSON.stringify({ compilerOptions: { baseUrl: '.', paths: { '@lib/*': ['src/lib/*'] }, strict: true, noEmit: true, jsx: 'preserve', module: 'esnext', moduleResolution: 'bundler', target: 'es2022', types: [] }, include: ['src'] }))
+
 const userData = path.join(directory, 'userData')
 fs.mkdirSync(userData)
 fs.writeFileSync(
@@ -97,6 +107,32 @@ app.whenReady().then(async () => {
     assert.ok(colours >= 5)
     await sleep(300)
     await shot('3-source')
+
+    // Checks: the project's tests (one passes, one fails), then its type error and lint problem.
+    await js(`[...document.querySelectorAll('.dv-center-head .dv-segment button')].find(b => b.textContent.includes('Checks')).click()`)
+    await until(() => js(`!!document.querySelector('.dv-checks .dv-btn.primary:not(:disabled)')`), 'Checks did not find Vitest')
+    await js(`document.querySelector('.dv-checks .dv-btn.primary').click()`)
+    await until(() => js(`!!document.querySelector('.dv-checks-summary')`), 'Tests did not report', 90000)
+    const summary = await js(`document.querySelector('.dv-checks-summary').textContent`)
+    assert.match(summary, /✓ 1.*✗ 1/, `Unexpected test summary: ${summary}`)
+    await js(`[...document.querySelectorAll('.dv-check-row.test')].find(r => r.textContent.includes('rounds to cents')).click()`)
+    await until(() => js(`(document.querySelector('.dv-checks-detail pre')?.textContent ?? '').includes('0.13')`), 'Failure message missing')
+    assert.ok(await js(`[...document.querySelectorAll('.dv-checks-detail .dv-btn')].some(b => b.textContent.includes('Debug with agent'))`), 'Debug with agent missing')
+    assert.ok(!(await js(`document.querySelector('.dv-checks-detail pre').textContent`)).includes('node_modules'), 'Runner frames left in the failure')
+    assert.equal(await js(`document.querySelector('.dv-check-row.file .dv-ellipsis').textContent`), 'src/price.test.ts', 'Test file path not relative')
+    await sleep(200)
+    await shot('5-tests')
+    await js(`[...document.querySelectorAll('.dv-checks .dv-segment button')].find(b => b.textContent.includes('Problems')).click()`)
+    await js(`[...document.querySelectorAll('.dv-checks .dv-btn')].find(b => b.textContent.includes('Run checks')).click()`)
+    await until(() => js(`document.querySelectorAll('.dv-check-row.problem').length >= 2`), 'Problems missing', 90000)
+    const problems = await js(`[...document.querySelectorAll('.dv-check-row.problem')].map(r => r.textContent).join('|')`)
+    assert.match(problems, /TS2322/, `Type error missing: ${problems}`)
+    assert.match(problems, /no-unused-vars/, `Lint problem missing: ${problems}`)
+    const heads = await js(`[...document.querySelectorAll('.dv-check-row.file')].map(r => r.textContent).join('|')`)
+    assert.ok(!heads.includes('/private/') && !heads.includes(project), `Problem paths not relative: ${heads}`)
+    assert.equal(await js(`document.querySelectorAll('.dv-check-row.problem').length`), 2, 'Unexpected problems')
+    await sleep(200)
+    await shot('6-problems')
 
     // Scheduled tasks: a template fills the structured brief, the preview is the agent's prompt, saving stores it.
     // Nothing is run here: on a developer's machine that would start a real agent.
