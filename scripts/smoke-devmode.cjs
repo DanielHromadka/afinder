@@ -25,6 +25,16 @@ fs.writeFileSync(path.join(project, 'util.js'), `const unused = 1\nexport const 
 fs.writeFileSync(path.join(project, 'eslint.config.mjs'), `export default [{ ignores: ['**/*.ts', '**/*.tsx', 'node_modules/**'] }, { files: ['**/*.js'], rules: { 'no-unused-vars': 'error' } }]\n`)
 fs.writeFileSync(path.join(project, 'tsconfig.json'), JSON.stringify({ compilerOptions: { baseUrl: '.', paths: { '@lib/*': ['src/lib/*'] }, strict: true, noEmit: true, jsx: 'preserve', module: 'esnext', moduleResolution: 'bundler', target: 'es2022', types: [] }, include: ['src'] }))
 
+// A repository with one committed state and one change an "agent" made since, for the review.
+const git = (...args) => require('node:child_process').execFileSync('git', args, { cwd: project, encoding: 'utf8' })
+fs.writeFileSync(path.join(project, '.gitignore'), 'node_modules\n')
+git('init', '-q', '-b', 'main')
+git('config', 'user.email', 'smoke@example.com')
+git('config', 'user.name', 'Smoke Test')
+git('add', '-A')
+git('commit', '-q', '-m', 'Shop')
+fs.appendFileSync(path.join(project, 'src', 'lib', 'price.ts'), `\nexport const VAT = 0.21\n`)
+
 const userData = path.join(directory, 'userData')
 fs.mkdirSync(userData)
 fs.writeFileSync(
@@ -133,6 +143,20 @@ app.whenReady().then(async () => {
     assert.equal(await js(`document.querySelectorAll('.dv-check-row.problem').length`), 2, 'Unexpected problems')
     await sleep(200)
     await shot('6-problems')
+
+    // Review: the agent's change waits with its diff, Accept stages it, Commit commits it.
+    await js(`[...document.querySelectorAll('.dv-center-head .dv-segment button')].find(b => b.textContent.includes('Changes')).click()`)
+    await until(() => js(`[...document.querySelectorAll('.dv-review-row')].some(r => r.textContent.includes('src/lib/price.ts'))`), 'Change not listed for review')
+    await until(() => js(`(document.querySelector('.dv-project-branch')?.textContent ?? '').includes('changes: 1')`), 'Sidebar counts more than the real changes')
+    await until(() => js(`!!document.querySelector('.dv-review-diff .monaco-diff-editor')`), 'Diff did not render', 30000)
+    await sleep(400)
+    await shot('7-review')
+    await js(`document.querySelector('.dv-review-row .dv-row-action.accept').click()`)
+    await until(() => js(`(document.querySelector('.dv-review-files')?.textContent ?? '').includes('Accepted')`), 'Accept did not stage the change')
+    await js(`(() => { const ta = document.querySelector('.dv-review-commit textarea'); const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set; set.call(ta, 'Add the VAT rate'); ta.dispatchEvent(new Event('input', { bubbles: true })) })()`)
+    await until(() => js(`!document.querySelector('.dv-review-commit .dv-btn').disabled`), 'Commit stays disabled')
+    await js(`document.querySelector('.dv-review-commit .dv-btn').click()`)
+    await until(() => git('log', '-1', '--format=%s').trim() === 'Add the VAT rate', 'Commit did not happen')
 
     // Scheduled tasks: a template fills the structured brief, the preview is the agent's prompt, saving stores it.
     // Nothing is run here: on a developer's machine that would start a real agent.

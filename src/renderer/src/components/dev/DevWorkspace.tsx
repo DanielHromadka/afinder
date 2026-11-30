@@ -12,6 +12,7 @@ import { PROFILE_BADGE, SessionSlot, useStatuses, type ConsoleSession } from '..
 import { DevChecks, emptyChecks, type ChecksState } from './DevChecks'
 import { DevCodeGraph } from './DevCodeGraph'
 import { DevExplorer, type OpenRequest } from './DevExplorer'
+import { DevReview } from './DevReview'
 import { DevTasks } from './DevTasks'
 
 // Dev mode (the "dev" workspace): many projects with several AI agents each, in the style of Cursor's Agents
@@ -69,7 +70,7 @@ export function DevWorkspace(p: Props): React.JSX.Element {
   const [maximized, setMaximized] = useState<string | null>(null)
   const [explorer, setExplorer] = useState(true)
   const [git, setGit] = useState<Record<string, GitStatus | null>>({})
-  const [view, setView] = useState<'agents' | 'graph' | 'checks' | 'tasks'>('agents')
+  const [view, setView] = useState<'agents' | 'review' | 'graph' | 'checks' | 'tasks'>('agents')
   /** Checks by project, kept while Dev mode is open. */
   const [checks, setChecks] = useState<Record<string, ChecksState>>({})
   /** Code graphs by project, kept while Dev mode is open; analysed only on request. */
@@ -193,7 +194,7 @@ export function DevWorkspace(p: Props): React.JSX.Element {
   const renderProject = (path: string): React.ReactNode => {
     const list = byProject.get(path) ?? []
     const status = git[path]
-    const changes = status ? Object.keys(status.files).length : 0
+    const changes = status ? Object.values(status.files).filter((state) => state !== 'ignored').length : 0
     const working = list.filter((s) => statuses[s.id] === 'working').length
     const waiting = list.filter((s) => statuses[s.id] === 'waiting' || attention.has(s.id)).length
     const open = !collapsed.has(path)
@@ -265,6 +266,7 @@ export function DevWorkspace(p: Props): React.JSX.Element {
 
   const activeName = p.active === OTHER ? t('dev.otherSessions') : baseName(p.active) || p.active
   const activeGit = p.active ? git[p.active] : null
+  const changeCount = activeGit ? Object.values(activeGit.files).filter((state) => state !== 'ignored').length : 0
 
   return (
     <div className="dev-workspace">
@@ -307,6 +309,10 @@ export function DevWorkspace(p: Props): React.JSX.Element {
                 {t('dev.view.agents')}
                 {tiles.length > 0 && <span className="dv-pill">{tiles.length}</span>}
               </button>
+              <button role="tab" aria-selected={view === 'review'} className={view === 'review' ? 'on' : ''} onClick={() => setView('review')}>
+                {t('dev.view.review')}
+                {changeCount > 0 && <span className="dv-pill">{changeCount}</span>}
+              </button>
               <button role="tab" aria-selected={view === 'graph'} className={view === 'graph' ? 'on' : ''} onClick={() => setView('graph')}>
                 {t('dev.view.graph')}
               </button>
@@ -339,6 +345,21 @@ export function DevWorkspace(p: Props): React.JSX.Element {
             error={graphState?.error ?? null}
             onAnalyse={() => analyse(p.active)}
             onOpen={openSource}
+          />
+        )}
+        {view === 'review' && p.active !== OTHER && (
+          <DevReview
+            key={p.active}
+            root={p.active}
+            onOpen={(path) => {
+              setExplorer(true)
+              setOpen({ path, line: 0, seq: Date.now() })
+            }}
+            onAgent={(prompt, title) => {
+              p.onStartAgent(p.active, prompt, title)
+              setView('agents')
+            }}
+            showError={p.showError}
           />
         )}
         {view === 'checks' && p.active !== OTHER && (

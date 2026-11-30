@@ -1726,3 +1726,104 @@ textarea.dv-input {
   line-height: 1.5;
   white-space: pre-wrap;
 }
+
+/* ---- review of the agents' changes ---- */
+
+.dv-review {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.dv-review > .dv-empty {
+  flex: 1;
+}
+
+.dv-review-body {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+}
+
+.dv-review-list {
+  width: 300px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-right: 1px solid var(--dv-line);
+  background: var(--dv-side);
+}
+
+.dv-review-files {
+  flex: 1;
+  overflow-y: auto;
+  padding: 4px 0;
+}
+
+.dv-review-row {
+  padding-left: 12px;
+}
+
+.dv-review-row.git-modified .dv-git-letter,
+.dv-review-row.git-renamed .dv-git-letter {
+  color: #e2b04a;
+}
+
+.dv-review-row.git-added .dv-git-letter,
+.dv-review-row.git-untracked .dv-git-letter {
+  color: #73c991;
+}
+
+.dv-review-row.git-deleted .dv-git-letter,
+.dv-review-row.git-conflict .dv-git-letter {
+  color: #f87171;
+}
+
+.dv-row-action.accept:hover {
+  color: #73c991;
+}
+
+.dv-row-action.discard:hover,
+.dv-row-action.discard.armed {
+  color: #f87171;
+}
+
+.dv-row-action.armed {
+  visibility: visible;
+  width: auto;
+  padding: 0 6px;
+  font-size: 11px;
+}
+
+.dv-btn.danger {
+  background: #7f1d1d;
+  border-color: #b91c1c;
+  color: #fff;
+}
+
+.dv-review-commit {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: none;
+  padding: 8px;
+  border-top: 1px solid var(--dv-line);
+}
+
+.dv-review-commit textarea {
+  font-family: var(--font);
+}
+
+.dv-review-diff {
+  flex: 1;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+}
+
+.dv-review-diff > * {
+  flex: 1;
+  min-width: 0;
+}
