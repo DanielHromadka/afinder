@@ -34,6 +34,8 @@ import { useWorkspaceLayout } from './app/useWorkspaceLayout'
 import { PANE_LABELS, windowCommands } from './app/windowCommands'
 import { ActivityDialog } from './components/ActivityDialog'
 import { AgentSessionsDialog } from './components/AgentSessionsDialog'
+import { RestoreAgentsDialog } from './components/RestoreAgentsDialog'
+import { useRestorableAgents } from './app/useRestorableAgents'
 import { AutomationsDialog } from './components/AutomationsDialog'
 import { BtcTicker } from './components/BtcTicker'
 import { CommandPalette } from './components/CommandPalette'
@@ -215,6 +217,8 @@ export function App(): React.JSX.Element {
   const consoleOpen = isShown('console')
   const setConsoleOpen = (open: boolean): void => (open ? showEditor('console') : layout.hideEditor('console'))
   const consoles = useConsoleSessions({ reveal: () => setConsoleOpen(true), showError })
+  const restorable = useRestorableAgents({ profiles: consoles.profiles, resume: consoles.resume, showError })
+  const [restoreOpen, setRestoreOpen] = useState(false)
 
   // The workspace remembers how many file panes it shows.
   useEffect(() => {
@@ -427,6 +431,7 @@ export function App(): React.JSX.Element {
       item('opencode', 'console.openOpencode'),
       item('shell', 'console.openShell'),
       { label: `↺  ${t('console.past.open')}`, disabled: !AGENT_KINDS.some((a) => consoles.profiles?.[a]), onClick: () => setPastSessions(true) },
+      { label: `⟲  ${t('console.restore.open')}`, disabled: restorable.list.length === 0, onClick: () => setRestoreOpen(true) },
       'separator',
       { label: t('console.toggle'), checked: consoleOpen, shortcut: keys.label('toggleConsole'), onClick: () => setConsoleOpen(!consoleOpen) },
       { label: t('console.refresh'), onClick: () => void consoles.refreshProfiles() }
@@ -594,6 +599,15 @@ export function App(): React.JSX.Element {
   }, [title])
 
   const ready = settings && model
+  // Once per run, in the first window: agent conversations that were open before a restart or quit. Dev mode
+  // shows them in its projects instead, so it is not interrupted by a dialog.
+  const restoreAsked = useRef(false)
+  useEffect(() => {
+    if (!settings || restoreAsked.current) return
+    restoreAsked.current = true
+    if (layout.devMode) return
+    void api.terminal.restoreOffer().then((list) => list.length > 0 && setRestoreOpen(true), () => undefined)
+  }, [settings, layout.devMode])
   const btc = useBtcQuote(settings?.theme === 'bitcoin' && settings.themeInfo)
   const uiIcons = settings?.iconSet ?? 'flat'
   const fileIcons = settings?.fileIconSet ?? 'match'
@@ -658,6 +672,9 @@ export function App(): React.JSX.Element {
                 updateSettings({ devAzure })
               }}
               onResumeSession={(s) => consoles.resume(s)}
+              restorable={restorable.list}
+              onRestore={(entries) => void restorable.restore(entries)}
+              onDismissRestorable={restorable.dismiss}
               onStartAgent={(cwd, prompt, title) => {
                 // The first installed agent; Claude Code when the check of installed ones has not answered yet.
                 const agent = AGENT_KINDS.find((a) => consoles.profiles?.[a]) ?? (consoles.profiles ? null : 'claude')
@@ -929,6 +946,18 @@ export function App(): React.JSX.Element {
             installed={{ claude: consoles.profiles?.claude === true, codex: consoles.profiles?.codex === true, opencode: consoles.profiles?.opencode === true }}
             onResume={(s) => void consoles.resume(s).then((ok) => ok && setPastSessions(false))}
             onClose={() => setPastSessions(false)}
+          />
+        )}
+        {restoreOpen && (
+          <RestoreAgentsDialog
+            list={restorable.list}
+            installed={{ claude: consoles.profiles?.claude === true, codex: consoles.profiles?.codex === true, opencode: consoles.profiles?.opencode === true }}
+            onRestore={(entries) => {
+              setRestoreOpen(false)
+              void restorable.restore(entries)
+            }}
+            onDismiss={(entries) => restorable.dismiss(entries)}
+            onClose={() => setRestoreOpen(false)}
           />
         )}
         {tourOpen && <Tour onClose={() => setTourOpen(false)} />}

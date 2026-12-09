@@ -5,7 +5,8 @@ import { compactTokens, shortModel, type SessionStatus } from '@shared/consoleSt
 import type { CodeGraph } from '@shared/codeGraph'
 import { overall, type CiStatus } from '@shared/devCi'
 import { worstState, type AzureScope } from '@shared/devAzure'
-import type { AgentKind, AgentSession } from '@shared/agentSessions'
+import { AGENT_NAMES, type AgentKind, type AgentSession } from '@shared/agentSessions'
+import { openAgentKey, type OpenAgent } from '@shared/agentRestore'
 import { jiraKeyOf, sanitizeJiraUrl } from '@shared/devJira'
 import { nextRun, type DevTask } from '@shared/devTasks'
 import type { GitStatus } from '@shared/git'
@@ -80,6 +81,10 @@ interface Props {
   onAzureChange(project: string, scope: AzureScope | null): void
   /** Resumes an earlier agent conversation; false when it did not start. */
   onResumeSession(session: AgentSession): Promise<boolean>
+  /** Conversations that were open before aFinder quit or the computer restarted; shown dimmed in their projects. */
+  restorable: OpenAgent[]
+  onRestore(entries: OpenAgent[]): void
+  onDismissRestorable(entries: OpenAgent[]): void
   /** Starts an AI agent in the folder with the prompt (Debug with agent). */
   onStartAgent(cwd: string, prompt: string, title: string): void
   showMenu(menu: MenuState): void
@@ -126,6 +131,15 @@ export function DevWorkspace(p: Props): React.JSX.Element {
     return map
   }, [p.sessions, p.projects])
   const others = byProject.get(OTHER) ?? []
+  const restorableBy = useMemo(() => {
+    const map = new Map<string, OpenAgent[]>()
+    for (const e of p.restorable) {
+      const key = projectOf(e.cwd, p.projects)
+      map.set(key, [...(map.get(key) ?? []), e])
+    }
+    return map
+  }, [p.restorable, p.projects])
+  const othersRestorable = restorableBy.get(OTHER) ?? []
   const tiles = byProject.get(p.active) ?? []
 
   // Branch and changes of every project; the explorer marks changed files with the same answer.
@@ -336,8 +350,52 @@ export function DevWorkspace(p: Props): React.JSX.Element {
     )
   }
 
+  /** A conversation from before the restart: one click resumes it as a tile. */
+  const renderRestorable = (e: OpenAgent): React.ReactNode => {
+    const installed = p.profiles?.[e.agent] !== false
+    return (
+      <div
+        key={openAgentKey(e)}
+        className={`dv-agent dv-restorable${installed ? '' : ' unavailable'}`}
+        title={installed ? `${e.cwd}\n${formatDate(e.seen)}` : t('console.notInstalled', { name: AGENT_NAMES[e.agent] })}
+        onClick={() => installed && p.onRestore([e])}
+      >
+        <span className="status-dot ended" />
+        <div className="dv-agent-text">
+          <div className="dv-agent-name">
+            <span className={`console-badge ${e.agent}`}>{PROFILE_BADGE[e.agent]}</span>
+            <span className="dv-ellipsis">{e.title ?? AGENT_NAMES[e.agent]}</span>
+          </div>
+          <div className="dv-agent-sub dv-ellipsis">{t('dev.restore.status')}</div>
+        </div>
+        <button
+          className="dv-icon-btn dv-hover-only"
+          title={t('dev.restore.dismiss')}
+          onClick={(ev) => {
+            ev.stopPropagation()
+            p.onDismissRestorable([e])
+          }}
+        >
+          ✕
+        </button>
+      </div>
+    )
+  }
+  const renderRestorables = (list: OpenAgent[]): React.ReactNode =>
+    list.length > 0 && (
+      <>
+        {list.map(renderRestorable)}
+        {list.length > 1 && (
+          <button className="dv-restore-all" onClick={() => p.onRestore(list.filter((e) => p.profiles?.[e.agent] !== false))}>
+            ⟲ {t('dev.restore.all')}
+          </button>
+        )}
+      </>
+    )
+
   const renderProject = (path: string): React.ReactNode => {
     const list = byProject.get(path) ?? []
+    const earlier = restorableBy.get(path) ?? []
     const status = git[path]
     const changes = status ? Object.values(status.files).filter((state) => state !== 'ignored').length : 0
     const working = list.filter((s) => statuses[s.id] === 'working').length
@@ -396,7 +454,12 @@ export function DevWorkspace(p: Props): React.JSX.Element {
             +
           </button>
         </div>
-        {open && list.length > 0 && <div className="dv-agents">{[...list].sort((x, y) => ATTENTION_FIRST[statuses[x.id] ?? 'ready'] - ATTENTION_FIRST[statuses[y.id] ?? 'ready']).map(renderAgent)}</div>}
+        {open && list.length + earlier.length > 0 && (
+          <div className="dv-agents">
+            {[...list].sort((x, y) => ATTENTION_FIRST[statuses[x.id] ?? 'ready'] - ATTENTION_FIRST[statuses[y.id] ?? 'ready']).map(renderAgent)}
+            {renderRestorables(earlier)}
+          </div>
+        )}
       </div>
     )
   }
@@ -462,7 +525,7 @@ export function DevWorkspace(p: Props): React.JSX.Element {
         </div>
         <div className="dv-project-list">
           {p.projects.map(renderProject)}
-          {others.length > 0 && (
+          {others.length + othersRestorable.length > 0 && (
             <div className={`dv-project${p.active === OTHER ? ' current' : ''}`}>
               <div className="dv-project-head" onClick={() => p.onSelectProject(OTHER)}>
                 <span className="dv-twisty open">›</span>
@@ -470,10 +533,13 @@ export function DevWorkspace(p: Props): React.JSX.Element {
                   <div className="dv-project-name dv-muted">{t('dev.otherSessions')}</div>
                 </div>
               </div>
-              <div className="dv-agents">{others.map(renderAgent)}</div>
+              <div className="dv-agents">
+                {others.map(renderAgent)}
+                {renderRestorables(othersRestorable)}
+              </div>
             </div>
           )}
-          {p.projects.length === 0 && others.length === 0 && <div className="dv-side-empty">{t('dev.noProjects')}</div>}
+          {p.projects.length === 0 && others.length + othersRestorable.length === 0 && <div className="dv-side-empty">{t('dev.noProjects')}</div>}
         </div>
         {scheduled.length > 0 && (
           <div className="dv-side-tasks">

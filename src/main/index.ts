@@ -379,6 +379,8 @@ app.on('second-instance', (_e, argv) => {
 
 let stoppingAutomations = false
 app.on('before-quit', (event) => {
+  // Shells and agents ending with the app must not count as the user ending their conversations.
+  terminals.openAgents.freeze()
   if (!automations || stoppingAutomations) return
   event.preventDefault()
   stoppingAutomations = true

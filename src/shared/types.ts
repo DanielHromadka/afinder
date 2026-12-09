@@ -3,6 +3,7 @@
 // ./ipcContract; this file keeps the API the renderer sees as window.api.
 
 import type { ActivityPage, ActivityQuery, ActivityStatus } from './activity'
+import type { OpenAgent } from './agentRestore'
 import type { AgentKind, AgentSession } from './agentSessions'
 import type { Automation, AutomationDraft, AutomationProposal } from './automation'
 import type { DeviceKind } from './companion/crypto'
@@ -106,6 +107,13 @@ export interface AfinderApi {
     sessions(folder: string | null): Promise<AgentSession[]>
     /** Reopens a past agent session in a new console session in its folder; returns the id. */
     resume(agent: AgentKind, sessionId: string, cwd: string, cols: number, rows: number): Promise<string>
+    /** Agent conversations that ran in the console before (aFinder quit, the computer restarted) and run nowhere now. */
+    restorable(): Promise<OpenAgent[]>
+    /** restorable(), but only for the first window that asks in this run (the offer at start); else empty. */
+    restoreOffer(): Promise<OpenAgent[]>
+    /** Stops offering these conversations (keys `agent:id`; null = all of them). */
+    dismissRestorable(keys: string[] | null): Promise<void>
+    onRestorableChanged(cb: () => void): () => void
     /** Ways to run the project of a folder, or a Python file (empty when nothing is runnable). */
     targets(path: string): Promise<RunTarget[]>
     /** Starts a shell session running one of targets(path); returns its id. */

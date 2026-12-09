@@ -10,6 +10,7 @@ import type { WebContents } from 'electron'
 import { IPC, TERMINAL_PROFILES, type TerminalProfile, type TerminalProfiles } from '@shared/types'
 import { AGENT_KINDS, commandFound, resumeCommand, type AgentKind } from '@shared/agentSessions'
 import { AgentMonitor } from './agentMonitor'
+import { OpenAgents } from './openAgents'
 import type { SshTarget } from './remote'
 
 const isWindows = process.platform === 'win32'
@@ -65,7 +66,19 @@ export class TerminalService {
   private sessions = new Map<string, Session>()
   private seq = 0
   private profiles: Promise<TerminalProfiles> | null = null
-  private agents = new AgentMonitor()
+  /** Agent conversations running here, remembered for a resume after a restart. */
+  readonly openAgents = new OpenAgents()
+  /** Sessions whose agent has been seen running: only those can quit it (before that it is still starting). */
+  private started = new Set<string>()
+  private agents = new AgentMonitor((kind, cwd, info) => {
+    if (info.running) {
+      this.started.add(info.id)
+      if (info.session) this.openAgents.seen(info.id, kind, info.session, cwd, info.thread)
+    } else if (this.started.delete(info.id)) {
+      // The user quit the agent back to the shell.
+      this.openAgents.ended(info.id)
+    }
+  })
 
   /** Which agents are installed – asked through the user's shell, since the app's own PATH is minimal. */
   available(refresh = false): Promise<TerminalProfiles> {
@@ -92,6 +105,8 @@ export class TerminalService {
     const { id, pty } = this.shell(owner, cwd, cols, rows)
     pty.write(`${command}\r`)
     this.agents.add(id, owner, agent, cwd, pty.pid, sessionId)
+    // Linked at once, so the conversation is no longer offered for a restore while its agent starts.
+    this.openAgents.seen(id, agent, sessionId, cwd, null)
     return id
   }
 
@@ -147,7 +162,8 @@ export class TerminalService {
       if (!s.owner.isDestroyed()) s.owner.send(IPC.terminalData, { id, data })
     })
     pty.onExit(({ exitCode }) => {
-      this.sessions.delete(id)
+      // Sessions closed by aFinder are gone from the map already; only a shell ended by the user ends its conversation.
+      if (this.sessions.delete(id)) this.openAgents.ended(id)
       this.agents.remove(id)
       if (!s.owner.isDestroyed()) s.owner.send(IPC.terminalExit, { id, code: exitCode })
     })
@@ -169,6 +185,7 @@ export class TerminalService {
     if (!s) return
     this.sessions.delete(id)
     this.agents.remove(id)
+    this.openAgents.ended(id)
     s.pty.kill()
   }
 
@@ -193,11 +210,13 @@ export class TerminalService {
       if (s.owner.id !== ownerId) continue
       this.sessions.delete(id)
       this.agents.remove(id)
+      this.openAgents.detach(id)
       s.pty.kill()
     }
   }
 
   dispose(): void {
+    this.openAgents.freeze()
     for (const [id, s] of this.sessions) {
       this.agents.remove(id)
       s.pty.kill()

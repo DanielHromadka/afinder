@@ -366,6 +366,12 @@ export function registerIpc(deps: {
     if ((await vfs.locate(dir)).kind !== 'local' || !(await stat(dir).then((s) => s.isDirectory(), () => false))) throw new Error(t('console.resumeMissing', { path: dir }))
     return audit.track({ action: 'terminal', folder: dir, label: kind, outcome: 'started' }, () => deps.terminals.resume(e.sender, kind, sessionId, dir, cols, rows))
   })
+  handle(IPC.agentsRestorable, () => deps.terminals.openAgents.restorable())
+  handle(IPC.agentsRestoreOffer, () => deps.terminals.openAgents.offer())
+  handle(IPC.agentsRestoreDismiss, (_e, keys: unknown) => {
+    if (keys !== null && !(Array.isArray(keys) && keys.every((k) => typeof k === 'string'))) throw new Error(t('error.invalidOption'))
+    deps.terminals.openAgents.dismiss(keys)
+  })
   // Projects run only from the local disk – a shell cannot reach into archives or remote folders.
   const runnable = async (p: string): Promise<string | null> => {
     const target = files.validatePath(p)

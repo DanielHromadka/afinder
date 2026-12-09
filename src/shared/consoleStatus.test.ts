@@ -3,7 +3,7 @@ import { compactTokens, formatDuration, needsAttention, sessionStatus, shortMode
 import type { AgentInfo } from './types'
 
 const agent = (patch: Partial<AgentInfo>): AgentInfo => ({
-  id: 'c1', running: true, state: null, thread: null, activity: null, model: null, contextTokens: null, contextWindow: null, turns: [], ...patch
+  id: 'c1', session: null, running: true, state: null, thread: null, activity: null, model: null, contextTokens: null, contextWindow: null, turns: [], ...patch
 })
 
 describe('sessionStatus', () => {

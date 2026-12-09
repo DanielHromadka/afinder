@@ -691,6 +691,33 @@
   font-size: 11px;
 }
 
+/* A conversation from before a restart or quit, waiting to be resumed. */
+.dv-restorable .dv-agent-name {
+  opacity: 0.7;
+}
+
+.dv-restorable.unavailable {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.dv-restore-all {
+  margin: 2px 0 2px 6px;
+  padding: 2px 6px;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  color: var(--dv-muted);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.dv-restore-all:hover {
+  background: var(--dv-hover);
+  color: inherit;
+}
+
 .dv-hover-only {
   visibility: hidden;
 }

@@ -12,6 +12,7 @@ import os from 'node:os'
 import path from 'node:path'
 import type { WebContents } from 'electron'
 import { IPC, type AgentInfo, type AgentState } from '@shared/types'
+import { validSessionId } from '@shared/agentSessions'
 import { candidates, claudeProjectDir, claudeRoots, codexThreadName, TranscriptTail, type AgentKind, type AgentTail, type Candidate } from './agentTranscripts'
 import { opencodeCandidates, OpencodeTail } from './opencodeStore'
 
@@ -31,6 +32,8 @@ interface Watched {
   tail: AgentTail | null
   /** The transcript came from the agent's own registration (not guessed from the folder). */
   exact: boolean
+  /** The conversation being resumed, until the agent's own files name one. */
+  resumed: string | null
   last: string
 }
 
@@ -39,10 +42,15 @@ interface Proc {
   command: string
 }
 
+/** Told whenever an agent's report changes; the console remembers its conversation for a later resume. */
+export type AgentListener = (kind: AgentKind, cwd: string, info: AgentInfo) => void
+
 export class AgentMonitor {
   private watched = new Map<string, Watched>()
   private timer: NodeJS.Timeout | null = null
   private busy = false
+
+  constructor(private readonly listener?: AgentListener) {}
 
   /**
    * `session` is the one being resumed, where only its id leads to it (OpenCode keeps writing into the old
@@ -50,7 +58,7 @@ export class AgentMonitor {
    */
   add(id: string, owner: WebContents, kind: AgentKind, cwd: string, shellPid: number, session?: string): void {
     const tail = kind === 'opencode' && session ? new OpencodeTail(session) : null
-    this.watched.set(id, { id, owner, kind, cwd, startedAt: Date.now(), shellPid, tail, exact: false, last: '' })
+    this.watched.set(id, { id, owner, kind, cwd, startedAt: Date.now(), shellPid, tail, exact: false, resumed: session ?? null, last: '' })
     this.timer ??= setInterval(() => void this.poll(), POLL_MS)
   }
 
@@ -139,6 +147,7 @@ export class AgentMonitor {
     if (w.kind === 'codex' && s?.sessionId) thread = (await codexThreadName(s.sessionId).catch(() => null)) ?? thread
     const info: AgentInfo = {
       id: w.id,
+      session: conversationOf(w),
       running,
       state: running ? (registered ?? s?.state ?? null) : null,
       thread,
@@ -152,7 +161,19 @@ export class AgentMonitor {
     if (key === w.last || !this.watched.has(w.id)) return
     w.last = key
     w.owner.send(IPC.terminalAgent, info)
+    this.listener?.(w.kind, w.cwd, info)
   }
+}
+
+/** The conversation id: Claude Code's transcript is named by it, Codex and OpenCode write it into their files. */
+function conversationOf(w: Watched): string | null {
+  const file = w.tail?.file
+  if (w.kind === 'claude' && file) {
+    const name = path.basename(file, '.jsonl')
+    if (validSessionId('claude', name)) return name
+  }
+  if (w.kind !== 'claude' && w.tail?.state.sessionId) return w.tail.state.sessionId
+  return w.resumed && validSessionId(w.kind, w.resumed) ? w.resumed : null
 }
 
 /** pid → parent and command line of every process; null on Windows or when ps fails. */

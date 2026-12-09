@@ -37,6 +37,8 @@ export type AgentState = 'busy' | 'waiting' | 'idle'
 /** What an agent session is doing, read from the agent's own files (Claude Code, Codex, OpenCode). */
 export interface AgentInfo {
   id: string
+  /** The agent's own conversation id (what resuming it takes); null until its files name it. */
+  session: string | null
   /** The agent is still running in the terminal (false once the user quit it back to the shell). */
   running: boolean
   /** null where the agent does not report it; the console then judges by the output. */
