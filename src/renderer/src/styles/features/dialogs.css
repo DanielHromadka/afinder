@@ -829,3 +829,60 @@ dialog.xp-window.dialog.file-assistant-dialog { width: 980px; max-width: calc(10
   width: 100%;
   gap: 12px;
 }
+
+/* The folder picker: an aFinder tab (toolbar, address bar, tree, list, status bar) in a modal. */
+.xp-window.dialog.folder-picker {
+  display: flex;
+  flex-direction: column;
+  width: min(1100px, 94vw);
+  height: min(680px, 88vh);
+  min-width: 520px;
+  min-height: 360px;
+  max-width: none;
+  overflow: hidden;
+}
+
+.folder-picker > :not(.fp-main) {
+  flex: none;
+  min-width: 0;
+}
+
+/* The trimmed toolbar fits; the filter shrinks instead of scrolling it sideways. */
+.folder-picker .toolbar {
+  overflow: hidden;
+}
+
+.folder-picker .fp-main {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+}
+
+.folder-picker .fp-tree {
+  width: 240px;
+  flex: none;
+  overflow: auto;
+  border-right: 1px solid var(--border-dark);
+}
+
+/* Only what helps choosing a folder: no console, panes, Dev mode, automations, help or settings. */
+.folder-picker :is([data-tour='terminal'], [data-tour='folders'], [data-tour='panes'], [data-tour='preview'], [data-tour='console'], [data-tour='devMode'], [data-tour='automations'], [data-tour='help'], [data-tour='settings']) {
+  display: none;
+}
+
+.folder-picker .fp-buttons {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+}
+
+.folder-picker .fp-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  opacity: 0.75;
+}

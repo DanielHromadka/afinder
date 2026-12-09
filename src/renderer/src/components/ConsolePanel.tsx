@@ -10,6 +10,7 @@ import { attach, lastOutputAt, quotePaths, takeRedraw } from '@renderer/lib/cons
 import { dragging } from '@renderer/lib/dnd'
 import { keys, withShortcut } from '@renderer/lib/keys'
 import { onLookChange } from '@renderer/lib/look'
+import { activateUri, linkProvider } from '@renderer/lib/terminalLinks'
 import { useSessionSlot } from '@renderer/lib/sessionHosts'
 import { ConsoleHistory } from './ConsoleHistory'
 import { ConsoleSidebar } from './ConsoleSidebar'
@@ -193,8 +194,11 @@ export function ConsolePanel(p: Props): React.JSX.Element {
  * Memoized: the panels re-render every second for the statuses, the terminals need not. `focus` takes the
  * keyboard when it turns true; `visible` only decides whether the view fits itself.
  */
-export const XtermView = memo(function XtermView({ id, exitCode, visible, focus, theme }: { id: string; exitCode: number | null; visible: boolean; focus: boolean; theme: string }): React.JSX.Element {
+export const XtermView = memo(function XtermView({ id, cwd, exitCode, visible, focus, theme }: { id: string; cwd: string; exitCode: number | null; visible: boolean; focus: boolean; theme: string }): React.JSX.Element {
   const hostRef = useRef<HTMLDivElement>(null)
+  /** The session's folder: relative paths in its output are links from there. */
+  const cwdRef = useRef(cwd)
+  cwdRef.current = cwd
   const termRef = useRef<Terminal | null>(null)
   const fitRef = useRef<FitAddon | null>(null)
 
@@ -205,8 +209,11 @@ export const XtermView = memo(function XtermView({ id, exitCode, visible, focus,
       fontSize: 12,
       cursorBlink: true,
       scrollback: 10_000,
-      theme: readTheme()
+      theme: readTheme(),
+      // OSC 8 hyperlinks (agents print some file references so) go to the same handler, without xterm's confirm().
+      linkHandler: { allowNonHttpProtocols: true, activate: (event, uri) => activateUri(uri, event, id, cwdRef.current) }
     })
+    const links = term.registerLinkProvider(linkProvider(term, id, () => cwdRef.current))
     const fit = new FitAddon()
     term.loadAddon(fit)
     term.open(host)
@@ -256,6 +263,7 @@ export const XtermView = memo(function XtermView({ id, exitCode, visible, focus,
       unregister()
       input.dispose()
       resize.dispose()
+      links.dispose()
       term.dispose()
       termRef.current = null
     }

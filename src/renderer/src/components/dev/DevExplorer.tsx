@@ -20,6 +20,8 @@ export interface OpenRequest {
   path: string
   line: number
   seq: number
+  /** The file as main listed it (its kind picks the preview); the code graph knows only the path. */
+  entry?: FileEntry
 }
 
 interface Props {
@@ -75,7 +77,7 @@ export function DevExplorer(p: Props): React.JSX.Element {
   useEffect(() => {
     if (!p.open) return
     const name = p.open.path.split(/[\\/]/).at(-1) ?? p.open.path
-    setFile({ name, path: p.open.path, isDir: false, isSymlink: false, hidden: name.startsWith('.'), kind: 'text', size: null, modified: p.open.seq })
+    setFile(p.open.entry ?? { name, path: p.open.path, isDir: false, isSymlink: false, hidden: name.startsWith('.'), kind: 'text', size: null, modified: p.open.seq })
     setLine(p.open.line)
   }, [p.open])
 

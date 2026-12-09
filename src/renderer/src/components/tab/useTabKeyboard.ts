@@ -27,7 +27,7 @@ export function useTabKeyboard(state: TabKeys): void {
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
       const { focused, blocked, filterInput, ctx } = latest.current
-      if (!focused || blocked || isModalOpen()) return
+      if (!focused || blocked || isModalOpen(filterInput)) return // a tab inside the folder picker still listens
       const target = e.target as HTMLElement
       if (target.closest?.('.console')) return // keys typed into the integrated console
       if (target.closest?.('.preview')) return // the text viewer and media controls

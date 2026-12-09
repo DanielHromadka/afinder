@@ -29,6 +29,8 @@ const REPORTS = '.afinder/reports'
 
 interface Props {
   project: string
+  /** The task to select first (opened from the sidebar's overview). */
+  initialTask?: string
   tasks: DevTask[]
   profiles: TerminalProfiles | null
   onChange(tasks: DevTask[]): void
@@ -64,7 +66,7 @@ const localInput = (ms: number): string => {
 }
 
 export function DevTasks(p: Props): React.JSX.Element {
-  const [selected, setSelected] = useState<string | null>(p.tasks[0]?.id ?? null)
+  const [selected, setSelected] = useState<string | null>(p.initialTask ?? p.tasks[0]?.id ?? null)
   const [draft, setDraft] = useState<DevTask | null>(null)
   const [reports, setReports] = useState<FileEntry[]>([])
   const [, setTick] = useState(0)

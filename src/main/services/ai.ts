@@ -4,6 +4,7 @@
 
 import { spawn } from 'node:child_process'
 import os from 'node:os'
+import { COMPLETE_CANCELLED, cleanCompletion, completePrompt, sanitizeComplete } from '@shared/codeComplete'
 import { explainPrompt, sanitizeExplain } from '@shared/codeExplain'
 import { t } from '@shared/i18n'
 import { sessionEnv, shellArgs, userShell } from './terminals'
@@ -78,9 +79,11 @@ export function parseSuggestions(stdout: string, count: number): string[] {
   return (names as string[]).map((n) => n.trim())
 }
 
-export function runClaude(input: string): Promise<string> {
+/** `model`: a model alias for Claude Code (fast completions); `signal` stops Claude when the answer is no longer wanted. */
+export function runClaude(input: string, options: { model?: 'haiku'; signal?: AbortSignal } = {}): Promise<string> {
   // The smoke tests put a stand-in in place of Claude; the request still goes through stdin.
-  const command = process.env.AFINDER_CLAUDE_CMD || CLAUDE
+  const command = process.env.AFINDER_CLAUDE_CMD || (options.model ? `${CLAUDE} --model ${options.model}` : CLAUDE)
+  if (options.signal?.aborted) return Promise.reject(new Error(COMPLETE_CANCELLED))
   return new Promise((resolve, reject) => {
     const child =
       process.platform === 'win32'
@@ -107,6 +110,11 @@ export function runClaude(input: string): Promise<string> {
       if (out.trim()) resolve(out)
       else reject(new Error(code === 127 ? t('ai.error.notInstalled') : err.trim().split('\n').slice(-3).join('\n') || t('ai.error.noAnswer')))
     })
+    options.signal?.addEventListener('abort', () => {
+      clearTimeout(timer)
+      child.kill()
+      reject(new Error(COMPLETE_CANCELLED))
+    })
     child.stdin.end(input)
   })
 }
@@ -121,4 +129,20 @@ export async function suggestNames(itemsInput: unknown, hintInput: unknown, lang
 /** Dev mode's "Explain": what the clicked symbol is and what it is for, from the excerpt the renderer sent. */
 export async function explainCode(input: unknown): Promise<string> {
   return answerText(await runClaude(explainPrompt(sanitizeExplain(input)))).trim()
+}
+
+/** The completion being computed: a newer request (the user typed on) stops it, so only one Claude runs. */
+let completing: AbortController | null = null
+
+/** Dev mode's AI completion: the text to insert at the cursor, '' when there is none. */
+export async function completeCode(input: unknown): Promise<string> {
+  const request = sanitizeComplete(input)
+  completing?.abort()
+  const ctrl = new AbortController()
+  completing = ctrl
+  try {
+    return cleanCompletion(answerText(await runClaude(completePrompt(request), { model: 'haiku', signal: ctrl.signal })), request)
+  } finally {
+    if (completing === ctrl) completing = null
+  }
 }

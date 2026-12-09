@@ -4,6 +4,8 @@ import { ACTIVITY_RETENTION } from '@shared/activity'
 import { isLanguageSetting } from '@shared/i18n'
 import { sanitizeShortcuts } from '@shared/shortcuts'
 import { sanitizeDevTasks } from '@shared/devTasks'
+import { sanitizeDevJira } from '@shared/devJira'
+import { sanitizeDevAzure } from '@shared/devAzure'
 import { sanitizeStocks } from '@shared/stocks'
 import { defaultWorkspaces, sanitizeWorkspaces } from '@shared/workspace'
 import { readJsonFile, writeJsonFile } from './jsonStore'
@@ -73,6 +75,8 @@ const DEFAULTS: StoredState = {
   devProjects: [],
   devActiveProject: null,
   devTasks: [],
+  devJira: {},
+  devAzure: {},
   stocks: ['AAPL', 'MSFT', 'NVDA', '^GSPC'],
   mcpToken: '',
   mcpPort: 47321,
@@ -111,6 +115,8 @@ export function loadState(): StoredState {
   state!.devProjects = Array.isArray(state!.devProjects) ? sanitizeDevProjects(state!.devProjects) : []
   if (typeof state!.devActiveProject !== 'string') state!.devActiveProject = null
   state!.devTasks = sanitizeDevTasks(state!.devTasks)
+  state!.devJira = sanitizeDevJira(state!.devJira)
+  state!.devAzure = sanitizeDevAzure(state!.devAzure)
   state!.defaultAppAsked = state!.defaultAppAsked === true
   if (typeof state!.previousFolderHandler !== 'string') state!.previousFolderHandler = ''
   if (typeof state!.lastSeenVersion !== 'string') state!.lastSeenVersion = ''
@@ -150,9 +156,9 @@ export function updateState(patch: Partial<StoredState>): Error | null {
 }
 
 export function publicSettings(): Settings {
-  const { lastPath, showHidden, fuzzy, recursive, theme, columnWidths, layout, language, workspaces, activeWorkspace, consoleSidebar, consoleHistory, favorites, previewWidth, shortcuts, themeInfo, cleanLook, workspaceBar, lineNumbers, mediaColumns, transcribeEnabled, transcribeModel, expandFolders, autoUpdate, uiScale, iconSet, fileIconSet, activityEnabled, semanticEnabled, activityRetentionDays, fileAssistantEnabled, fileAssistantReadContent, sounds, soundVolume, music, musicVolume, mcpEnabled, mcpAllowWrite, recentFiles, companionEnabled, computersEnabled, companionRelay, stocks, clipboardHistory, tourOffered, devProjects, devActiveProject, devTasks } =
+  const { lastPath, showHidden, fuzzy, recursive, theme, columnWidths, layout, language, workspaces, activeWorkspace, consoleSidebar, consoleHistory, favorites, previewWidth, shortcuts, themeInfo, cleanLook, workspaceBar, lineNumbers, mediaColumns, transcribeEnabled, transcribeModel, expandFolders, autoUpdate, uiScale, iconSet, fileIconSet, activityEnabled, semanticEnabled, activityRetentionDays, fileAssistantEnabled, fileAssistantReadContent, sounds, soundVolume, music, musicVolume, mcpEnabled, mcpAllowWrite, recentFiles, companionEnabled, computersEnabled, companionRelay, stocks, clipboardHistory, tourOffered, devProjects, devActiveProject, devTasks, devJira, devAzure } =
     loadState()
-  return { lastPath, showHidden, fuzzy, recursive, theme, columnWidths, layout, language, workspaces, activeWorkspace, consoleSidebar, consoleHistory, favorites, previewWidth, shortcuts, themeInfo, cleanLook, workspaceBar, lineNumbers, mediaColumns, transcribeEnabled, transcribeModel, expandFolders, autoUpdate, uiScale, iconSet, fileIconSet, activityEnabled, semanticEnabled, activityRetentionDays, fileAssistantEnabled, fileAssistantReadContent, sounds, soundVolume, music, musicVolume, mcpEnabled, mcpAllowWrite, recentFiles, companionEnabled, computersEnabled, companionRelay, stocks, clipboardHistory, tourOffered, devProjects, devActiveProject, devTasks }
+  return { lastPath, showHidden, fuzzy, recursive, theme, columnWidths, layout, language, workspaces, activeWorkspace, consoleSidebar, consoleHistory, favorites, previewWidth, shortcuts, themeInfo, cleanLook, workspaceBar, lineNumbers, mediaColumns, transcribeEnabled, transcribeModel, expandFolders, autoUpdate, uiScale, iconSet, fileIconSet, activityEnabled, semanticEnabled, activityRetentionDays, fileAssistantEnabled, fileAssistantReadContent, sounds, soundVolume, music, musicVolume, mcpEnabled, mcpAllowWrite, recentFiles, companionEnabled, computersEnabled, companionRelay, stocks, clipboardHistory, tourOffered, devProjects, devActiveProject, devTasks, devJira, devAzure }
 }
 
 /** Only known keys with the right types may come from the renderer. */
@@ -194,6 +200,8 @@ export function sanitizeSettings(patch: unknown): Partial<Settings> {
   if (typeof p.tourOffered === 'boolean') out.tourOffered = p.tourOffered
   if (Array.isArray(p.devProjects)) out.devProjects = sanitizeDevProjects(p.devProjects)
   if (Array.isArray(p.devTasks)) out.devTasks = sanitizeDevTasks(p.devTasks)
+  if (p.devJira && typeof p.devJira === 'object') out.devJira = sanitizeDevJira(p.devJira)
+  if (p.devAzure && typeof p.devAzure === 'object') out.devAzure = sanitizeDevAzure(p.devAzure)
   if (p.devActiveProject === null || (typeof p.devActiveProject === 'string' && p.devActiveProject.length < 4096)) out.devActiveProject = p.devActiveProject
   if ((UI_SCALES as readonly unknown[]).includes(p.uiScale)) out.uiScale = p.uiScale as number
   if ((ICON_SETS as readonly unknown[]).includes(p.iconSet)) out.iconSet = p.iconSet as IconSetId

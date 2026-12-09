@@ -1,6 +1,7 @@
 // Settings, themes, views and the saved window layout.
 
 import type { DevTask } from '../devTasks'
+import type { AzureScope } from '../devAzure'
 import type { LanguageSetting } from '../i18n'
 import type { ShortcutOverrides } from '../shortcuts'
 import type { Workspace } from '../workspace'
@@ -173,4 +174,8 @@ export interface Settings {
   devActiveProject: string | null
   /** Dev mode's scheduled agent tasks (@shared/devTasks). */
   devTasks: DevTask[]
+  /** Jira URL of each Dev mode project (folder → base URL), for the issue named in the branch (@shared/devJira). */
+  devJira: Record<string, string>
+  /** Azure subscription and resource groups of each Dev mode project (folder → scope, @shared/devAzure). */
+  devAzure: Record<string, AzureScope>
 }

@@ -11,11 +11,13 @@ import type { DoomStatus } from './doom'
 import type { AssistantApplied, AssistantApply, AssistantPlan, AssistantRequest, AssistantStatus } from './fileAssistant'
 import type { CodeGraph } from './codeGraph'
 import type { CiStatus } from './devCi'
+import type { AzureActivity, AzureLogEvent, AzureLogRow, AzureScope, AzureSetup, AzureStatus } from './devAzure'
 import type { Breakpoint, DebugCommand, DebugEvent, DebugScope, DebugVariable } from './devDebug'
 import type { ExplainRequest } from './codeExplain'
+import type { CompleteRequest } from './codeComplete'
 import type { ChecksSupport, Problem, TestReport } from './devChecks'
 import type { CommitDetails, DiffSource, FileDiff, GitAction, GitBlame, GitFile, GitStatus, GraphCommit, RepoState } from './git'
-import type { FileKind, Listing, Place, ScreenshotMode, ScreenshotResult, SearchBatch, SearchRequest, SheetPreview, SizeUpdate, TailChunk, TailInfo } from './model/files'
+import type { FileEntry, FileKind, Listing, Place, ScreenshotMode, ScreenshotResult, SearchBatch, SearchRequest, SheetPreview, SizeUpdate, TailChunk, TailInfo } from './model/files'
 import type { BtcQuote, CompanionStatus, FeedbackDraft, McpStatus, McpView, SystemInfo } from './model/services'
 import type { Settings, WindowHandover } from './model/settings'
 import type { AgentInfo, RunTarget, TerminalData, TerminalExit, TerminalProfile, TerminalProfiles } from './model/terminal'
@@ -156,6 +158,8 @@ export interface AfinderApi {
     suggestNames(items: { name: string; isDir: boolean }[], hint: string, language: string): Promise<string[]>
     /** Dev mode: what a clicked symbol is and what it is for, in Markdown (Claude Code, no tools, sees only the excerpt). */
     explainCode(request: ExplainRequest): Promise<string>
+    /** Dev mode's inline completion at the cursor ('' = none); a newer call cancels a running one. */
+    completeCode(request: CompleteRequest): Promise<string>
   }
   /** Another window changed the settings (theme, favorites, …); carries all of them. */
   onSettingsChanged(cb: (settings: Settings) => void): () => void
@@ -200,6 +204,35 @@ export interface AfinderApi {
     rerun(root: string, runId: number): Promise<void>
     /** Opens a run on github.com in the system browser. */
     open(url: string): Promise<void>
+    /** Opens the Jira issue `key` at the project's Jira `base` URL in the system browser (@shared/devJira). */
+    openJira(base: string, key: string): Promise<void>
+  }
+  /** Dev mode's Azure view: resources of the project's resource groups through the Azure CLI (az), linked to its Terraform. */
+  azure: {
+    /** Subscriptions and resource groups to choose the scope from, with those the project's Terraform names. */
+    setup(root: string): Promise<AzureSetup>
+    status(root: string, scope: AzureScope): Promise<AzureStatus>
+    /** Opens a resource or group (ARM id) in the Azure portal of the tenant. */
+    openPortal(tenant: string, id: string): Promise<void>
+    /** Opens a resource's web address in the system browser. */
+    openUrl(url: string): Promise<void>
+    /** The last week of the activity log of a group, or of one resource (by its id). */
+    activity(id: string): Promise<AzureActivity[]>
+    /** The last day of an Application Insights resource's telemetry, of one cloud role (null: all). */
+    insights(appId: string, role: string | null, errorsOnly: boolean): Promise<AzureLogRow[]>
+    /** Starts a web app's live log; lines come through onLog with the returned id until stopLog. */
+    startLog(id: string, type: string): Promise<string>
+    stopLog(stream: string): void
+    onLog(callback: (event: AzureLogEvent) => void): () => void
+  }
+  /** Links in terminal output (@shared/terminalLinks). */
+  terminalLinks: {
+    /** For each link text, the file or folder it names relative to `cwd`, or null. */
+    resolve(cwd: string, texts: string[]): Promise<(FileEntry | null)[]>
+    /** Opens a file in the default web browser (not the default app for its type). */
+    openInBrowser(path: string): Promise<void>
+    /** Opens an http(s) address in the system browser. */
+    openUrl(url: string): Promise<void>
   }
   /** Dev mode's debugger: a project's JS/TS file under `node --inspect-brk`, driven over the DevTools protocol. */
   debug: {

@@ -23,6 +23,7 @@ import {
   type WindowHandover
 } from '@shared/types'
 import { t, tos } from '@shared/i18n'
+import { jiraLink } from '@shared/devJira'
 import type { InvokeArgs, InvokeChannel, InvokeResult } from '@shared/ipcContract'
 import * as fileClipboard from './services/fileClipboard'
 import * as ai from './services/ai'
@@ -36,6 +37,8 @@ import * as codeGraph from './services/codeGraph'
 import * as devChecks from './services/devChecks'
 import * as devBrowser from './services/devBrowser'
 import * as devCi from './services/devCi'
+import * as devAzure from './services/devAzure'
+import * as terminalLinks from './services/terminalLinks'
 import * as devDebugger from './services/devDebugger'
 import * as projectRunner from './services/projectRunner'
 import * as system from './services/system'
@@ -184,6 +187,22 @@ export function registerIpc(deps: {
     if (typeof url !== 'string' || !/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/actions\//.test(url)) throw new Error('Not a GitHub Actions address.')
     await shell.openExternal(url)
   })
+  handle(IPC.jiraOpen, async (_e, base: unknown, key: unknown) => {
+    const url = jiraLink(base, key)
+    if (!url) throw new Error('Not a Jira address.')
+    await shell.openExternal(url)
+  })
+  handle(IPC.azureSetup, (_e, root: unknown) => devAzure.setup(root))
+  handle(IPC.azureStatus, (_e, root: unknown, scope: unknown) => devAzure.status(root, scope))
+  handle(IPC.azurePortal, (_e, tenant: unknown, id: unknown) => devAzure.openPortal(tenant, id))
+  handle(IPC.azureOpen, (_e, url: unknown) => devAzure.openUrl(url))
+  handle(IPC.azureActivity, (_e, id: unknown) => devAzure.activity(id))
+  handle(IPC.azureInsights, (_e, appId: unknown, role: unknown, errorsOnly: unknown) => devAzure.insights(appId, role, errorsOnly))
+  handle(IPC.azureLogStart, (e, id: unknown, type: unknown) => devAzure.startLog(e.sender, id, type))
+  ipcMain.on(IPC.azureLogStop, (_e, stream: unknown) => devAzure.stopLog(stream))
+  handle(IPC.linksResolve, (_e, cwd: unknown, texts: unknown) => terminalLinks.resolve(cwd, texts))
+  handle(IPC.linksBrowser, (_e, p: unknown) => terminalLinks.openInBrowser(p))
+  handle(IPC.linksUrl, (_e, url: unknown) => terminalLinks.openUrl(url))
   handle(IPC.checkForUpdates, () => checkForUpdates(true))
   handle(IPC.releaseNotes, () => releaseNotes.list())
   handle(IPC.releaseNotesPending, () => releaseNotes.pending())
@@ -503,6 +522,7 @@ export function registerIpc(deps: {
 
   handle(IPC.aiSuggestNames, (_e, items: unknown, hint: unknown, language: unknown) => ai.suggestNames(items, hint, language))
   handle(IPC.aiExplainCode, (_e, request: unknown) => ai.explainCode(request))
+  handle(IPC.aiCompleteCode, (_e, request: unknown) => ai.completeCode(request))
   handle(IPC.localCopies, async (_e, paths: unknown) => {
     if (!Array.isArray(paths) || paths.length === 0 || paths.length > 100) throw new Error(t('error.invalidList'))
     return Promise.all(paths.map((p) => vfs.realPath(files.validatePath(p))))

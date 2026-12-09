@@ -18,6 +18,7 @@ import {
 } from '@shared/types'
 import type { DebugEvent } from '@shared/devDebug'
 import type { DockerStreamEvent } from '@shared/docker'
+import type { AzureLogEvent } from '@shared/devAzure'
 import type { InvokeArgs, InvokeChannel, InvokeResult } from '@shared/ipcContract'
 
 /** A request to main on a channel of the IPC contract: the arguments and the answer are the API method's. */
@@ -124,7 +125,8 @@ const api: AfinderApi = {
   },
   ai: {
     suggestNames: (items, hint, language) => call(IPC.aiSuggestNames, items, hint, language),
-    explainCode: (request) => call(IPC.aiExplainCode, request)
+    explainCode: (request) => call(IPC.aiExplainCode, request),
+    completeCode: (request) => call(IPC.aiCompleteCode, request)
   },
   gitStatus: (p) => call(IPC.gitStatus, p),
   gitFile: (p) => call(IPC.gitFile, p),
@@ -150,7 +152,24 @@ const api: AfinderApi = {
     status: (root) => call(IPC.ciStatus, root),
     failedLog: (root, runId) => call(IPC.ciLog, root, runId),
     rerun: (root, runId) => call(IPC.ciRerun, root, runId),
-    open: (url) => call(IPC.ciOpen, url)
+    open: (url) => call(IPC.ciOpen, url),
+    openJira: (base, key) => call(IPC.jiraOpen, base, key)
+  },
+  azure: {
+    setup: (root) => call(IPC.azureSetup, root),
+    status: (root, scope) => call(IPC.azureStatus, root, scope),
+    openPortal: (tenant, id) => call(IPC.azurePortal, tenant, id),
+    openUrl: (url) => call(IPC.azureOpen, url),
+    activity: (id) => call(IPC.azureActivity, id),
+    insights: (appId, role, errorsOnly) => call(IPC.azureInsights, appId, role, errorsOnly),
+    startLog: (id, type) => call(IPC.azureLogStart, id, type),
+    stopLog: (stream) => ipcRenderer.send(IPC.azureLogStop, stream),
+    onLog: (cb) => subscribe<AzureLogEvent>(IPC.azureLog, cb)
+  },
+  terminalLinks: {
+    resolve: (cwd, texts) => call(IPC.linksResolve, cwd, texts),
+    openInBrowser: (path) => call(IPC.linksBrowser, path),
+    openUrl: (url) => call(IPC.linksUrl, url)
   },
   debug: {
     start: (root, program, breakpoints) => call(IPC.debugStart, root, program, breakpoints),

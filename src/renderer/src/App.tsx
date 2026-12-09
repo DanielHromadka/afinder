@@ -40,6 +40,7 @@ import { CommandPalette } from './components/CommandPalette'
 import { ConsolePanel, PROFILE_BADGE, XtermView } from './components/ConsolePanel'
 import { ContextMenu, type MenuItem, type MenuState } from './components/ContextMenu'
 import { DevWorkspace, projectOf } from './components/dev/DevWorkspace'
+import { FolderPickerDialog } from './components/FolderPickerDialog'
 import { DiskAccessOffer, useDiskGrants } from './components/DiskAccess'
 import { ErrorDialog } from './components/ErrorDialog'
 import { FeedbackDialog } from './components/FeedbackDialog'
@@ -133,6 +134,10 @@ export function App(): React.JSX.Element {
   const tabCommands = useRef<(() => PaletteCommand[]) | null>(null)
   const [pastSessions, setPastSessions] = useState(false)
   /** The connection dialog: { connection: null } adds a new one; `type`/`link` a new one of this type, e.g. another computer with its pairing link already pasted. */
+  /** The folder picker (an aFinder tab in a modal) and what to do with the chosen folder, or null. */
+  const [folderPicker, setFolderPicker] = useState<{ start: string; onPick(path: string): void } | null>(null)
+  /** The picker's tab keeps its palette commands to itself; the palette does not open over the modal. */
+  const pickerCommands = useRef<(() => PaletteCommand[]) | null>(null)
   const [remoteDialog, setRemoteDialog] = useState<{ connection: RemoteConnection | null; type?: RemoteType; link?: string } | null>(null)
   // Module state read by folderLabel() and the address bar; set before the tree renders.
   setRemoteMounts(remotes)
@@ -628,6 +633,7 @@ export function App(): React.JSX.Element {
               currentFolder={focusedPath}
               onSelectProject={(path) => updateSettings({ devActiveProject: path })}
               onAddProject={addDevProject}
+              onChooseFolder={() => setFolderPicker({ start: focusedPath, onPick: addDevProject })}
               onRemoveProject={removeDevProject}
               onFocusSession={consoles.setActiveSession}
               onCloseSession={consoles.close}
@@ -637,6 +643,21 @@ export function App(): React.JSX.Element {
               onTasksChange={(devTasks) => updateSettings({ devTasks })}
               scheduler={scheduler}
               profiles={consoles.profiles}
+              jira={settings.devJira}
+              onJiraChange={(project, url) => {
+                const devJira = { ...settings.devJira }
+                if (url) devJira[project] = url
+                else delete devJira[project]
+                updateSettings({ devJira })
+              }}
+              azure={settings.devAzure}
+              onAzureChange={(project, scope) => {
+                const devAzure = { ...settings.devAzure }
+                if (scope) devAzure[project] = scope
+                else delete devAzure[project]
+                updateSettings({ devAzure })
+              }}
+              onResumeSession={(s) => consoles.resume(s)}
               onStartAgent={(cwd, prompt, title) => {
                 // The first installed agent; Claude Code when the check of installed ones has not answered yet.
                 const agent = AGENT_KINDS.find((a) => consoles.profiles?.[a]) ?? (consoles.profiles ? null : 'claude')
@@ -766,6 +787,7 @@ export function App(): React.JSX.Element {
             createPortal(
               <XtermView
                 id={s.id}
+                cwd={s.cwd}
                 exitCode={s.exitCode}
                 visible={layout.devMode ? projectOf(s.cwd, devProjects) === devActive : consoleOpen && s.id === consoles.activeSession}
                 focus={layout.devMode ? s.id === consoles.activeSession : consoleOpen && s.id === consoles.activeSession}
@@ -818,6 +840,58 @@ export function App(): React.JSX.Element {
         <div className="slot dev-hidden" ref={statusSlot} />
         {menu && <ContextMenu {...menu} onClose={() => setMenu(null)} />}
         {palette && <CommandPalette commands={palette} onClose={() => setPalette(null)} />}
+        {folderPicker && settings && (
+          <FolderPickerDialog
+            title={t('folderPicker.title')}
+            onClose={() => setFolderPicker(null)}
+            onPick={(path) => {
+              setFolderPicker(null)
+              folderPicker.onPick(path)
+            }}
+          >
+            {(pickerSlots, onPickerReport) => (
+              <TabView
+                id="folder-picker"
+                initialPath={folderPicker.start}
+                initialGroupBy="none"
+                initialPreview={false}
+                initialView="details"
+                visible
+                focused
+                settings={settings}
+                updateSettings={updateSettings}
+                places={places}
+                roots={roots}
+                slots={pickerSlots}
+                paneCount={1}
+                otherPath={null}
+                onReport={onPickerReport}
+                showMenu={setMenu}
+                showError={showError}
+                onAutomations={() => {}}
+                onSettings={() => {}}
+                onHelp={() => {}}
+                onPanesMenu={() => {}}
+                onOpenInNewTab={(p) => addTab(model?.activePane ?? 0, p)}
+                onAddTodo={addTodo}
+                consoleProfiles={consoles.profiles}
+                consoleOpen={false}
+                devMode={false}
+                onToggleDevMode={() => {}}
+                foldersShown
+                onToggleFolders={() => {}}
+                onOpenConsole={openConsoleIn}
+                onRunInConsole={(path, target) => void consoles.run(path, target)}
+                paletteRef={pickerCommands}
+                onConsoleMenu={() => {}}
+                canInsertIntoConsole={false}
+                onInsertIntoConsole={() => {}}
+                remotes={remotes}
+                onEditRemote={(connection, type) => setRemoteDialog({ connection, type })}
+              />
+            )}
+          </FolderPickerDialog>
+        )}
         {remoteDialog && (
           <RemoteDialog connection={remoteDialog.connection} type={remoteDialog.type} link={remoteDialog.link} onSaved={(id) => void remoteSaved(id)} onCancel={() => setRemoteDialog(null)} />
         )}

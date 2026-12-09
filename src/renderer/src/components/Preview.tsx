@@ -14,6 +14,7 @@ import { AudioPlayer } from './AudioPlayer'
 import { onLookChange } from '@renderer/lib/look'
 import { devTokenRules, loadDevTokenRules, textMateLanguage } from '@renderer/lib/textmate'
 import { ExplainLayer } from './dev/ExplainLayer'
+import { aiCompleteStored, storeAiComplete, useAiCompletion } from './dev/aiComplete'
 import { Icon } from './Icon'
 import { hasMediaInfo, MediaInfo } from './MediaInfo'
 import { useBlame, useChangeBars, useDiffView, useGitBase } from './previewGit'
@@ -424,6 +425,9 @@ function TextView(props: {
   const [showBlame, setShowBlame] = useState(false)
   const diffHost = useRef<HTMLDivElement>(null)
   const latest = useRef({ props, dirty, editing })
+  const devMode = document.documentElement.hasAttribute('data-dev')
+  const [aiComplete, setAiComplete] = useState(aiCompleteStored)
+  const completion = useAiCompletion(editor, devMode && editing && aiComplete, entry.name)
   latest.current = { props, dirty, editing }
 
   const canEdit = ready && !props.readOnly && loaded.current?.editable === true
@@ -516,8 +520,12 @@ function TextView(props: {
         const { entry: e, onError } = latest.current.props
         api.preview.save(e.path, editor.getValue(), modified, bom).catch(onError)
       }
-      editor?.getModel()?.dispose()
+      // Detached first: the inline completions contribution reacts to its model going, and must not find
+      // either a disposed model or a disposed editor.
+      const model = editor?.getModel()
+      editor?.setModel(null)
       editor?.dispose()
+      model?.dispose()
     }
     // entry.path, not entry: a new listing object for the same file must not recreate the editor.
   }, [entry.path, language, theme, mode])
@@ -586,6 +594,18 @@ function TextView(props: {
         >
           {t(editing ? 'preview.done' : 'preview.edit')}
         </button>
+        {devMode && (
+          <button
+            className={`xp-button${aiComplete ? ' pressed' : ''}`}
+            title={t('preview.aiCompleteTitle')}
+            onClick={() => {
+              storeAiComplete(!aiComplete)
+              setAiComplete(!aiComplete)
+            }}
+          >
+            {t('preview.aiComplete')}
+          </button>
+        )}
         {editing && (
           <button className="xp-button" disabled={!dirty} title={`${t('preview.save')} (${keys.isMac ? '⌘S' : 'Ctrl+S'})`} onClick={() => void doSave()}>
             {t('preview.save')}
@@ -613,16 +633,20 @@ function TextView(props: {
             </button>
           </>
         )}
-        <span className={`preview-status${save.kind === 'conflict' || save.kind === 'error' ? ' error' : ''}`}>
+        <span className={`preview-status${save.kind === 'conflict' || save.kind === 'error' || completion.kind === 'error' ? ' error' : ''}`} title={completion.kind === 'error' ? completion.message : undefined}>
           {save.kind === 'conflict'
             ? t('preview.changedOnDisk')
             : save.kind === 'error'
               ? save.message
-              : dirty
-                ? t('preview.unsaved')
-                : save.kind === 'saved'
-                  ? t('preview.saved')
-                  : ''}
+              : completion.kind === 'thinking'
+                ? t('preview.aiThinking')
+                : completion.kind === 'error'
+                  ? t('preview.aiError')
+                  : dirty
+                    ? t('preview.unsaved')
+                    : save.kind === 'saved'
+                      ? t('preview.saved')
+                      : ''}
         </span>
         {save.kind === 'conflict' && (
           <>
@@ -638,7 +662,7 @@ function TextView(props: {
       {!ready && <Note text={t('preview.loading')} />}
       <div ref={host} className="preview-editor" hidden={showDiff && inRepo} />
       {/* Dev mode: click a symbol, then ✨ Explain asks an AI what it is (components/dev/ExplainLayer.tsx). */}
-      {editor && !showDiff && document.documentElement.hasAttribute('data-dev') && <ExplainLayer editor={editor} fileName={entry.name} filePath={entry.path} />}
+      {editor && !showDiff && devMode && <ExplainLayer editor={editor} fileName={entry.name} filePath={entry.path} />}
       {showDiff && inRepo && <div ref={diffHost} className="preview-editor" />}
       {truncated && <p className="preview-note">{t('preview.truncatedText', { size: formatSize(MAX_TEXT_BYTES) })}</p>}
     </div>

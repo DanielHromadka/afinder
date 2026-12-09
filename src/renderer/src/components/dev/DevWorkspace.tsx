@@ -1,23 +1,33 @@
-import { useEffect, useMemo, useState } from 'react'
-import { t } from '@shared/i18n'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { t, tos } from '@shared/i18n'
 import { compactTokens, shortModel, type SessionStatus } from '@shared/consoleStatus'
 import type { CodeGraph } from '@shared/codeGraph'
 import { overall, type CiStatus } from '@shared/devCi'
-import type { DevTask } from '@shared/devTasks'
+import { worstState, type AzureScope } from '@shared/devAzure'
+import type { AgentKind, AgentSession } from '@shared/agentSessions'
+import { jiraKeyOf, sanitizeJiraUrl } from '@shared/devJira'
+import { nextRun, type DevTask } from '@shared/devTasks'
 import type { GitStatus } from '@shared/git'
 import { baseName, isInside, joinPath, pathKey } from '@shared/paths'
-import type { TerminalProfiles } from '@shared/types'
+import { devUrl } from '@shared/devBrowser'
+import type { FileEntry, TerminalProfiles, ThemeId } from '@shared/types'
+import { setTerminalLinkHandler, type TerminalLink } from '../../lib/terminalLinks'
+import { QuickLook } from '../QuickLook'
+import { formatDate } from '../../lib/format'
 import type { DevTaskScheduler } from '../../app/useDevTaskScheduler'
 import type { MenuItem, MenuState } from '../ContextMenu'
 import { PROFILE_BADGE, SessionSlot, useStatuses, type ConsoleSession } from '../ConsolePanel'
+import { AzureIcon, DevAzure, type AzureViewState } from './DevAzure'
 import { DevBrowser, emptyBrowser, type BrowserState } from './DevBrowser'
 import { DevChecks, emptyChecks, type ChecksState } from './DevChecks'
 import { DevCi, RUN_ICON } from './DevCi'
 import { DevDebugger } from './DevDebugger'
 import { DevCodeGraph } from './DevCodeGraph'
 import { DevExplorer, type OpenRequest } from './DevExplorer'
+import { DevHistory } from './DevHistory'
 import { DevReview } from './DevReview'
-import { DevTasks } from './DevTasks'
+import { DevTasks, scheduleLabel } from './DevTasks'
 
 // Dev mode (the "dev" workspace): many projects with several AI agents each, in the style of Cursor's Agents
 // Window and BridgeSpace. Projects and their agents on the left, the active project's agent terminals as a
@@ -34,6 +44,8 @@ const GIT_POLL_MS = 8000
 const CI_POLL_MS = 60_000
 /** While a run of the shown project is running. */
 const CI_POLL_RUNNING_MS = 15_000
+/** Azure resources of the shown project, while the Azure view is open. */
+const AZURE_POLL_MS = 60_000
 
 interface Props {
   projects: string[]
@@ -47,6 +59,8 @@ interface Props {
   currentFolder: string
   onSelectProject(path: string): void
   onAddProject(path: string): void
+  /** Opens the folder picker (an aFinder tab in a modal) and adds the chosen folder. */
+  onChooseFolder(): void
   onRemoveProject(path: string): void
   onFocusSession(id: string | null): void
   onCloseSession(id: string): void
@@ -58,6 +72,14 @@ interface Props {
   onTasksChange(tasks: DevTask[]): void
   scheduler: DevTaskScheduler
   profiles: TerminalProfiles | null
+  /** Jira URL of each project (@shared/devJira); null removes one. */
+  jira: Record<string, string>
+  onJiraChange(project: string, url: string | null): void
+  /** Azure subscription and resource groups of each project (@shared/devAzure); null removes one. */
+  azure: Record<string, AzureScope>
+  onAzureChange(project: string, scope: AzureScope | null): void
+  /** Resumes an earlier agent conversation; false when it did not start. */
+  onResumeSession(session: AgentSession): Promise<boolean>
   /** Starts an AI agent in the folder with the prompt (Debug with agent). */
   onStartAgent(cwd: string, prompt: string, title: string): void
   showMenu(menu: MenuState): void
@@ -78,15 +100,22 @@ export function DevWorkspace(p: Props): React.JSX.Element {
   const [maximized, setMaximized] = useState<string | null>(null)
   const [explorer, setExplorer] = useState(true)
   const [git, setGit] = useState<Record<string, GitStatus | null>>({})
-  const [view, setView] = useState<'agents' | 'review' | 'browser' | 'graph' | 'checks' | 'debug' | 'ci' | 'tasks'>('agents')
+  const [view, setView] = useState<'agents' | 'review' | 'browser' | 'graph' | 'checks' | 'debug' | 'ci' | 'azure' | 'tasks' | 'history'>('agents')
+  /** The task the Tasks view selects when opened from the sidebar's overview. */
+  const [taskFocus, setTaskFocus] = useState<{ id: string; seq: number } | null>(null)
+  /** The Jira URL being typed in the header (null: not editing). */
+  const [jiraDraft, setJiraDraft] = useState<string | null>(null)
   const [debugRequest, setDebugRequest] = useState<{ path: string; seq: number } | null>(null)
   const [ci, setCi] = useState<Record<string, { status: CiStatus | null; error: string | null; loading: boolean }>>({})
   const [browsers, setBrowsers] = useState<Record<string, BrowserState>>({})
+  const [azure, setAzure] = useState<Record<string, AzureViewState>>({})
   /** Checks by project, kept while Dev mode is open. */
   const [checks, setChecks] = useState<Record<string, ChecksState>>({})
   /** Code graphs by project, kept while Dev mode is open; analysed only on request. */
   const [graphs, setGraphs] = useState<Record<string, { graph: CodeGraph | null; loading: boolean; error: string | null }>>({})
   const [open, setOpen] = useState<OpenRequest | null>(null)
+  /** A file from an agent's output in Quick Look. */
+  const [quick, setQuick] = useState<FileEntry | null>(null)
 
   const byProject = useMemo(() => {
     const map = new Map<string, ConsoleSession[]>()
@@ -152,6 +181,83 @@ export function DevWorkspace(p: Props): React.JSX.Element {
     return () => clearInterval(timer)
   }, [activeRunning, p.active])
 
+  // Azure of the shown project: read when its view opens and every minute while it stays open.
+  const activeScope = p.active ? (p.azure[p.active] ?? null) : null
+  const scopeKey = activeScope ? JSON.stringify(activeScope) : ''
+  const readAzure = (root: string, scope: AzureScope): Promise<void> => {
+    setAzure((a) => ({ ...a, [root]: { status: a[root]?.status ?? null, error: null, loading: true } }))
+    return api.azure.status(root, scope).then(
+      (status) => setAzure((a) => ({ ...a, [root]: { status, error: null, loading: false } })),
+      (err: unknown) => setAzure((a) => ({ ...a, [root]: { status: a[root]?.status ?? null, error: err instanceof Error ? err.message : String(err), loading: false } }))
+    )
+  }
+  useEffect(() => {
+    if (view !== 'azure' || !p.active || !scopeKey) return
+    const root = p.active
+    const scope = JSON.parse(scopeKey) as AzureScope
+    void readAzure(root, scope)
+    const timer = setInterval(() => void readAzure(root, scope), AZURE_POLL_MS)
+    return () => clearInterval(timer)
+  }, [view, p.active, scopeKey])
+  const azureState = activeScope ? worstState(azure[p.active]?.status?.resources ?? []) : null
+
+  // Files and addresses in the agents' output: ⌘/Ctrl-click shows a file in the explorer (or a local dev server
+  // in the browser view), a click offers the other ways to open it.
+  const linkRef = useRef<(link: TerminalLink, event: MouseEvent) => void>(() => undefined)
+  linkRef.current = (link, event) => {
+    const quickOrPanel = (): void => {
+      if (link.kind !== 'file') return
+      if (p.active === OTHER) return setQuick(link.entry)
+      setExplorer(true)
+      setOpen({ path: link.entry.path, line: link.line ?? 0, seq: Date.now(), entry: link.entry })
+    }
+    const toBrowser = (url: string): void => {
+      const root = p.active
+      setBrowsers((b) => ({ ...b, [root]: { ...(b[root] ?? emptyBrowser()), url, reload: (b[root]?.reload ?? 0) + 1 } }))
+      setView('browser')
+    }
+    const direct = event.metaKey || event.ctrlKey
+    const at = { x: event.clientX, y: event.clientY }
+    if (link.kind === 'url') {
+      const local = p.active !== OTHER ? devUrl(link.url) : null
+      if (direct) return local ? toBrowser(local) : void api.terminalLinks.openUrl(link.url).catch(p.showError)
+      return p.showMenu({
+        ...at,
+        items: [
+          { label: t('termLink.devBrowser'), disabled: !local, onClick: () => local && toBrowser(local) },
+          { label: t('termLink.systemBrowser'), onClick: () => void api.terminalLinks.openUrl(link.url).catch(p.showError) },
+          'separator',
+          { label: t('termLink.copyUrl'), onClick: () => void api.copyText(link.url).catch(p.showError) }
+        ]
+      })
+    }
+    const { entry } = link
+    if (entry.isDir) {
+      if (direct) return void api.reveal(entry.path).catch(p.showError)
+      return p.showMenu({
+        ...at,
+        items: [
+          { label: tos('action.reveal'), onClick: () => void api.reveal(entry.path).catch(p.showError) },
+          { label: t('action.copyPath'), onClick: () => void api.copyText(entry.path).catch(p.showError) }
+        ]
+      })
+    }
+    if (direct) return quickOrPanel()
+    p.showMenu({
+      ...at,
+      items: [
+        { label: t('termLink.preview'), disabled: p.active === OTHER, onClick: quickOrPanel },
+        { label: t('termLink.quickLook'), onClick: () => setQuick(entry) },
+        { label: t('termLink.browser'), onClick: () => void api.terminalLinks.openInBrowser(entry.path).catch(p.showError) },
+        { label: t('termLink.app'), onClick: () => void api.open(entry.path).catch(p.showError) },
+        { label: tos('action.reveal'), onClick: () => void api.reveal(entry.path).catch(p.showError) },
+        'separator',
+        { label: t('action.copyPath'), onClick: () => void api.copyText(entry.path).catch(p.showError) }
+      ]
+    })
+  }
+  useEffect(() => setTerminalLinkHandler((link, event) => linkRef.current(link, event)), [])
+
   // A maximized tile that went away (closed, other project) gives the grid back.
   const tileKey = tiles.map((s) => s.id).join()
   useEffect(() => {
@@ -171,11 +277,7 @@ export function DevWorkspace(p: Props): React.JSX.Element {
     const known = p.projects.some((x) => pathKey(x) === pathKey(current))
     menuBelow(e, [
       { label: t('dev.addCurrent', { name: baseName(current) || current }), disabled: known, title: current, onClick: () => p.onAddProject(current) },
-      {
-        label: t('dev.chooseFolder'),
-        onClick: () =>
-          void api.fileAssistant.pickFolder().then((path) => path && p.onAddProject(path), p.showError)
-      }
+      { label: t('dev.chooseFolder'), onClick: p.onChooseFolder }
     ])
   }
   const projectMenu = (path: string, e: React.MouseEvent): void => {
@@ -316,6 +418,37 @@ export function DevWorkspace(p: Props): React.JSX.Element {
   const activeName = p.active === OTHER ? t('dev.otherSessions') : baseName(p.active) || p.active
   const activeGit = p.active ? git[p.active] : null
   const activeCiState = overall(ci[p.active]?.status?.runs ?? [], activeGit?.branch)
+  const jiraKey = p.active ? jiraKeyOf(activeGit?.branch) : null
+  const jiraUrl = p.active ? (p.jira[p.active] ?? null) : null
+  const saveJira = (): void => {
+    if (jiraDraft === null) return
+    const url = sanitizeJiraUrl(jiraDraft)
+    if (jiraDraft.trim() && !url) return p.showError(new Error(t('devJira.invalid')))
+    p.onJiraChange(p.active, url)
+    setJiraDraft(null)
+  }
+  const jiraMenu = (e: React.MouseEvent): void => {
+    e.preventDefault()
+    p.showMenu({
+      x: e.clientX,
+      y: e.clientY,
+      items: [
+        { label: t('devJira.change'), onClick: () => setJiraDraft(jiraUrl ?? '') },
+        { label: t('devJira.remove'), disabled: !jiraUrl, onClick: () => p.onJiraChange(p.active, null) }
+      ]
+    })
+  }
+  const installed: Record<AgentKind, boolean> = { claude: p.profiles?.claude === true, codex: p.profiles?.codex === true, opencode: p.profiles?.opencode === true }
+  // The sidebar's overview: enabled tasks of every project, the next run first.
+  const scheduled = p.tasks
+    .filter((x) => x.enabled)
+    .map((x) => ({ task: x, next: nextRun(x) }))
+    .sort((a, b) => (a.next ?? Infinity) - (b.next ?? Infinity))
+  const showTask = (x: DevTask): void => {
+    p.onSelectProject(x.project)
+    setTaskFocus({ id: x.id, seq: Date.now() })
+    setView('tasks')
+  }
   const changeCount = activeGit ? Object.values(activeGit.files).filter((state) => state !== 'ignored').length : 0
 
   return (
@@ -342,6 +475,27 @@ export function DevWorkspace(p: Props): React.JSX.Element {
           )}
           {p.projects.length === 0 && others.length === 0 && <div className="dv-side-empty">{t('dev.noProjects')}</div>}
         </div>
+        {scheduled.length > 0 && (
+          <div className="dv-side-tasks">
+            <div className="dv-side-head">
+              <span>{t('dev.scheduled')}</span>
+            </div>
+            {scheduled.map(({ task: x, next }) => {
+              const running = p.scheduler.sessionOf(x.id)
+              return (
+                <div key={x.id} className="dv-side-task" title={`${x.project}\n${scheduleLabel(x.schedule)}`} onClick={() => showTask(x)}>
+                  <span className={`console-badge ${x.agent}`}>{PROFILE_BADGE[x.agent]}</span>
+                  <div className="dv-agent-text">
+                    <div className="dv-ellipsis">{x.name}</div>
+                    <div className="dv-agent-sub dv-ellipsis">
+                      {running ? t('devTask.running') : next !== null ? `⏰ ${formatDate(Math.max(next, Date.now()))}` : t('devTask.noNext')} · {baseName(x.project) || x.project}
+                    </div>
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        )}
         <div className="dv-side-foot">
           <button className="dv-exit" onClick={p.onExit} title={t('devMode.off')}>
             ⎋ {t('dev.exit')}
@@ -352,12 +506,54 @@ export function DevWorkspace(p: Props): React.JSX.Element {
       <main className="dv-center">
         <div className="dv-center-head">
           <span className="dv-center-title dv-ellipsis">{activeName}</span>
-          {activeGit?.branch && <span className="dv-branch">⎇ {activeGit.branch}</span>}
+          {activeGit?.branch && (
+            <span className="dv-branch dv-ellipsis" title={activeGit.branch}>
+              ⎇ {activeGit.branch}
+            </span>
+          )}
+          {jiraKey && jiraDraft === null && (
+            <button
+              className={`dv-jira${jiraUrl ? '' : ' unset'}`}
+              title={jiraUrl ? t('devJira.open', { key: jiraKey }) : t('devJira.setHint')}
+              onClick={() => (jiraUrl ? void api.ci.openJira(jiraUrl, jiraKey).catch(p.showError) : setJiraDraft(''))}
+              onContextMenu={jiraMenu}
+            >
+              ◆ {jiraKey}
+            </button>
+          )}
+          {jiraDraft !== null && (
+            <form
+              className="dv-jira-form"
+              onSubmit={(e) => {
+                e.preventDefault()
+                saveJira()
+              }}
+            >
+              <input
+                className="dv-input"
+                autoFocus
+                value={jiraDraft}
+                placeholder={t('devJira.placeholder')}
+                aria-label={t('devJira.url')}
+                onChange={(e) => setJiraDraft(e.target.value)}
+                onKeyDown={(e) => e.key === 'Escape' && (e.stopPropagation(), setJiraDraft(null))}
+              />
+              <button className="dv-btn primary" type="submit">
+                {t('devJira.save')}
+              </button>
+              <button className="dv-btn" type="button" onClick={() => setJiraDraft(null)}>
+                {t('dialog.cancel')}
+              </button>
+            </form>
+          )}
           {p.active !== OTHER && (
             <div className="dv-segment" role="tablist">
               <button role="tab" aria-selected={view === 'agents'} className={view === 'agents' ? 'on' : ''} onClick={() => setView('agents')}>
                 {t('dev.view.agents')}
                 {tiles.length > 0 && <span className="dv-pill">{tiles.length}</span>}
+              </button>
+              <button role="tab" aria-selected={view === 'history'} className={view === 'history' ? 'on' : ''} onClick={() => setView('history')}>
+                {t('dev.view.history')}
               </button>
               <button role="tab" aria-selected={view === 'review'} className={view === 'review' ? 'on' : ''} onClick={() => setView('review')}>
                 {t('dev.view.review')}
@@ -372,6 +568,10 @@ export function DevWorkspace(p: Props): React.JSX.Element {
               <button role="tab" aria-selected={view === 'ci'} className={view === 'ci' ? 'on' : ''} onClick={() => setView('ci')}>
                 {t('dev.view.ci')}
                 {activeCiState && activeCiState !== 'success' && <span className={`dv-ci-icon ${activeCiState}`}>{RUN_ICON[activeCiState]}</span>}
+              </button>
+              <button role="tab" aria-selected={view === 'azure'} className={view === 'azure' ? 'on' : ''} onClick={() => setView('azure')}>
+                {t('dev.view.azure')}
+                {(azureState === 'failed' || azureState === 'provisioning') && <AzureIcon state={azureState} />}
               </button>
               <button role="tab" aria-selected={view === 'graph'} className={view === 'graph' ? 'on' : ''} onClick={() => setView('graph')}>
                 {t('dev.view.graph')}
@@ -429,6 +629,22 @@ export function DevWorkspace(p: Props): React.JSX.Element {
             showError={p.showError}
           />
         )}
+        {view === 'azure' && p.active !== OTHER && (
+          <DevAzure
+            key={p.active}
+            root={p.active}
+            scope={activeScope}
+            state={azure[p.active]}
+            onRefresh={() => activeScope && void readAzure(p.active, activeScope)}
+            onScope={(scope) => {
+              setAzure((a) => ({ ...a, [p.active]: { status: null, error: null, loading: false } }))
+              p.onAzureChange(p.active, scope)
+            }}
+            onOpenFile={openSource}
+            showMenu={p.showMenu}
+            showError={p.showError}
+          />
+        )}
         {view === 'review' && p.active !== OTHER && (
           <DevReview
             key={p.active}
@@ -483,9 +699,23 @@ export function DevWorkspace(p: Props): React.JSX.Element {
             }}
           />
         )}
+        {view === 'history' && p.active !== OTHER && (
+          <DevHistory
+            key={p.active}
+            root={p.active}
+            installed={installed}
+            onResume={(s) =>
+              p.onResumeSession(s).then((ok) => {
+                if (ok) setView('agents')
+                return ok
+              })
+            }
+          />
+        )}
         {view === 'tasks' && p.active !== OTHER && (
           <DevTasks
-            key={p.active}
+            key={`${p.active}:${taskFocus?.seq ?? 0}`}
+            initialTask={taskFocus?.id}
             project={p.active}
             tasks={projectTasks}
             profiles={p.profiles}
@@ -550,7 +780,7 @@ export function DevWorkspace(p: Props): React.JSX.Element {
                     <button className="dv-btn primary" onClick={() => p.onAddProject(p.currentFolder)}>
                       {t('dev.addCurrent', { name: baseName(p.currentFolder) || p.currentFolder })}
                     </button>
-                    <button className="dv-btn" onClick={() => void api.fileAssistant.pickFolder().then((path) => path && p.onAddProject(path), p.showError)}>
+                    <button className="dv-btn" onClick={() => p.onChooseFolder()}>
                       {t('dev.chooseFolder')}
                     </button>
                   </div>
@@ -601,6 +831,25 @@ export function DevWorkspace(p: Props): React.JSX.Element {
         <span className="dv-spacer" />
         <span className="dv-muted dv-ellipsis">{p.active}</span>
       </footer>
+      {quick &&
+        createPortal(
+          <QuickLook
+            entry={quick}
+            theme={p.theme as ThemeId}
+            position={{ index: 0, count: 1 }}
+            onStep={() => undefined}
+            onOpen={() => {
+              setQuick(null)
+              void api.open(quick.path).catch(p.showError)
+            }}
+            onClose={() => setQuick(null)}
+            onError={p.showError}
+            readOnly
+            editing={false}
+            onEditingChange={() => undefined}
+          />,
+          document.body
+        )}
     </div>
   )
 }

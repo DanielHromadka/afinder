@@ -3,4 +3,6 @@
 
 const MODAL = '.context-menu, .modal-backdrop, dialog[open], .tour-overlay'
 
-export const isModalOpen = (): boolean => document.querySelector(MODAL) !== null
+/** `inside`: an element of the caller. A modal that contains it (the folder picker hosting a tab) does not count. */
+export const isModalOpen = (inside?: Element | null): boolean =>
+  inside ? [...document.querySelectorAll(MODAL)].some((m) => !m.contains(inside)) : document.querySelector(MODAL) !== null
